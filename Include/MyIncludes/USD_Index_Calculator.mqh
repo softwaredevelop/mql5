@@ -1,12 +1,12 @@
 //+------------------------------------------------------------------+
 //|                                         USD_Index_Calculator.mqh |
 //|      Quantitative Engine for Equal-Weighted G8 USD Index         |
-//|      VERSION 1.10: Streamlined Pure Reference Benchmark Engine   |
+//|      VERSION 1.11: Added ref_time bounds guard in Calculate()    |
 //|                    7-Pair Timestamp Alignment & O(1) Live-Tick   |
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright "Copyright 2026, xxxxxxxx"
-#property version   "1.10"
+#property version   "1.11"
 
 #ifndef USD_INDEX_CALCULATOR_MQH
 #define USD_INDEX_CALCULATOR_MQH
@@ -307,7 +307,6 @@ bool CUSDIndexCalculator::RunFullSync(const ENUM_TIMEFRAMES calc_tf, const int r
 
          prev_c[s] = cur_c;
 
-         // Capture exact anchor closes at rates_total - 2 (latest closed bar)
          if(i == rates_total - 2)
             m_prev_bar_closes[s] = cur_c;
         }
@@ -446,7 +445,7 @@ bool CUSDIndexCalculator::Calculate(const ENUM_TIMEFRAMES calc_tf,
                                     double &out_index[],
                                     double &out_color[])
   {
-   if(rates_total < 10)
+   if(rates_total < 10 || ArraySize(ref_time) < rates_total)
       return false;
 
 // Cold Start, history prepend, or multi-bar gap requires full atomic synchronization
