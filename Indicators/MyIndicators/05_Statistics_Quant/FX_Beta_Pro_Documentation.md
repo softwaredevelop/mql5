@@ -1,26 +1,26 @@
-# FX Beta Pro (v1.10)
+# FX Beta Pro (v2.00)
 
-## Institutional Single-Symbol Rolling Beta Oscillator Against Equal-Weighted G8 USD Index
+## Institutional FX-Specific Rolling Beta Oscillator Against Equal-Weighted G8 USD Index
 
-**Enterprise Ultra Edition — Zero-Drift Chan O(1) Variance Engine for MetaTrader 5*
+**Enterprise Ultra Edition — Pure 24/5 FX Benchmark & Zero-Drift Chan O(1) Engine for MetaTrader 5*
 
 ---
 
 ## 1. Executive Summary & Clean-Slate Architecture
 
-**FX Beta Pro (v1.10)** measures the rolling systematic sensitivity ($\beta$) of the active chart symbol relative to the **Equal-Weighted 7-Pair G8 USD Index** (`CUSDIndexCalculator`) or an optional user-specified benchmark symbol (such as `DXY` or `BTCUSD`).
+**FX Beta Pro (v2.00)** is the specialized Forex-class rolling sensitivity ($\beta$) oscillator of the Professional MQL5 Suite. Engineered exclusively around the homogeneous 24/5 **Equal-Weighted 7-Pair G8 USD Index** (`CUSDIndexCalculator`), it avoids cross-asset session-gap distortions and measures exact symbol sensitivity to broad US Dollar flows.
 
-Designed as a focused, single-symbol quantitative building block, it resolves the two major flaws of naive rolling Beta implementations in MetaTrader 5:
+It resolves the two primary defects of naive rolling Beta implementations in MetaTrader 5:
 
-1. **Base/Quote Inversion Distortion:** Forex pairs quote USD on opposite sides (`EURUSD` falls when USD rises, while `USDJPY` rises when USD rises). `FX_ORIENT_ALIGNED` automatically inspects broker currency metadata (`SYMBOL_CURRENCY_BASE` / `SYMBOL_CURRENCY_PROFIT`) to align USD exposure without destroying negative regime-inversion signals (unlike naive `MathAbs()`).
-2. **Floating-Point Cancellation Drift:** Naive `sum += new - old` rolling loops accumulate floating-point precision drift on tiny intraday log-returns. **FX Beta Pro** computes exact two-pass centered variance/covariance on closed bars and applies **Chan’s Parallel Variance Identity** on live ticks for strict $O(1)$ speed with zero numerical drift:
+1. **Base/Quote Inversion Distortion:** Forex pairs quote USD on opposite sides (`EURUSD` falls when USD rises, while `USDJPY` rises when USD rises). `FX_ORIENT_ALIGNED` inspects broker currency metadata (`SYMBOL_CURRENCY_BASE` / `SYMBOL_CURRENCY_PROFIT`) to align USD exposure while preserving true negative regime-inversion signals.
+2. **Floating-Point Cancellation Drift & Async Session Closes:** Two-Pointer timestamp alignment handles 1–2 minute Friday close discrepancies (`23:58` vs `23:59`) cleanly, while **Chan’s Parallel Variance Identity** delivers $O(1)$ live-tick updates with zero numerical drift:
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────┐
 │                    FX BETA PRO ARCHITECTURAL OVERVIEW                  │
 ├────────────────────────────────────────────────────────────────────────┤
-│ 1. Benchmark Composition      • Embeds CUSDIndexCalculator (7-pair EW  │
-│                                 USD basket) or Custom Symbol benchmark │
+│ 1. Pure EW-USD Benchmark      • Embeds CUSDIndexCalculator (7-pair     │
+│                                 24/5 G8 USD basket, zero session gaps) │
 ├────────────────────────────────────────────────────────────────────────┤
 │ 2. Auto USD Orientation       • Inspects Base/Profit currency metadata │
 │    (FX_ORIENT_ALIGNED)        • Preserves true negative regime flips   │
@@ -41,7 +41,7 @@ Designed as a focused, single-symbol quantitative building block, it resolves th
 ## 2. Mathematical Foundations: Rolling Beta & Chan O(1) Variance
 
 ```text
-   BENCHMARK (EW USD Index / Custom)          TARGET SYMBOL (_Symbol)
+   EW G8 USD INDEX (7-Pair Basket)            TARGET FX SYMBOL (_Symbol)
                   │                                      │
                   ▼                                      ▼
       X[t] = ln(B[t] / B[t-1])             Y[t] = sign * ln(P[t] / P[t-1])
@@ -57,11 +57,11 @@ Designed as a focused, single-symbol quantitative building block, it resolves th
 
 ### 2.1. Log-Returns & Pair Orientation Sign
 
-For each aligned bar $t \ge \text{first\_valid\_ret}$, benchmark and target logarithmic returns are computed as:
+For each aligned bar $t \ge \text{first\_valid\_ret}$, Equal-Weighted USD Index and target logarithmic returns are computed as:
 
 $$X_t = \ln\left(\frac{B_t}{B_{t-1}}\right), \qquad Y_t = \text{sign} \cdot \ln\left(\frac{P_t}{P_{t-1}}\right)$$
 
-When `InpOrientMode = FX_ORIENT_ALIGNED` and the benchmark measures US Dollar strength (`BENCH_EW_USD_INDEX` or custom symbol containing `"DXY"` / `"USDX"`):
+When `InpOrientMode = FX_ORIENT_ALIGNED`:
 
 $$\text{sign} = \begin{cases} -1.0, & \text{if } \text{QuoteCurrency} = \text{USD} \text{ (e.g., EURUSD, GBPUSD, AUDUSD, NZDUSD, XAUUSD)} \\ +1.0, & \text{if } \text{BaseCurrency} = \text{USD} \text{ or non-USD cross (e.g., USDJPY, USDCHF, EURJPY)} \end{cases}$$
 
@@ -97,20 +97,18 @@ Let $L_{\text{high}} = \text{InpHighBetaLvl}$ (default `1.00`) and $L_{\text{low
 
 | Color Index | Condition | Default Color | Quantitative Regime Interpretation |
 | :---: | :--- | :---: | :--- |
-| **0** | $-L_{\text{low}} < \beta_t < +L_{\text{low}}$ | `clrDarkGray` | Neutral / Decoupled from USD benchmark |
+| **0** | $-L_{\text{low}} < \beta_t < +L_{\text{low}}$ | `clrDarkGray` | Neutral / Decoupled from EW-USD benchmark |
 | **1** | $+L_{\text{low}} \le \beta_t < +L_{\text{high}}$ | `clrMediumSeaGreen` | Normal positive USD sensitivity (defensive / low-beta) |
 | **2** | $\beta_t \ge +L_{\text{high}}$ | `clrDodgerBlue` | High-Beta leader (amplified reaction to USD moves) |
 | **3** | $-L_{\text{high}} < \beta_t \le -L_{\text{low}}$ | `clrCoral` | Moderate inverse / counter-benchmark regime |
 | **4** | $\beta_t \le -L_{\text{high}}$ | `clrCrimson` | Strong inverse divergence against expected USD link |
 
-### 3.2. Benchmark, Orientation & Color Modes
+### 3.2. Orientation & Color Modes
 
 | Setting | Mode | Analytical Behavior |
 | :--- | :--- | :--- |
-| `InpBenchMode` | `BENCH_EW_USD_INDEX` | Compares target symbol against the unbiased 7-pair Equal-Weighted G8 USD Index. |
-| `InpBenchMode` | `BENCH_CUSTOM_SYMBOL` | Compares target symbol against any broker symbol (e.g., `DXY`, `US500`, `BTCUSD`). |
 | `InpOrientMode` | `FX_ORIENT_ALIGNED` | Auto-flips USD-Quote pairs (`-1.0`) so normal USD linkage reads positive across all majors. |
-| `InpOrientMode` | `FX_ORIENT_RAW` | Raw chart direction (`EURUSD` ~ `-1.0`, `USDJPY` ~ `+1.0` vs USD strength). |
+| `InpOrientMode` | `FX_ORIENT_RAW` | Raw chart direction (`EURUSD` ~ `-1.0`, `USDJPY` ~ `+1.0` vs EW-USD strength). |
 | `InpColorMode` | `BETA_COLOR_REGIME` | Full 5-zone regime coloring using `InpLowBetaLvl` and `InpHighBetaLvl`. |
 | `InpColorMode` | `BETA_COLOR_SIGN` | Binary split: Positive (`Color Index 1`) vs Negative (`Color Index 3`). |
 | `InpColorMode` | `BETA_COLOR_SINGLE` | Uniform single-color curve (`InpColorSingle`). |
@@ -119,7 +117,7 @@ Let $L_{\text{high}} = \text{InpHighBetaLvl}$ (default `1.00`) and $L_{\text{low
 
 ## 4. Enterprise MTF Fast-Path Protocol
 
-When projecting higher-timeframe Beta onto a lower-timeframe execution chart (`InpTimeframe > Period()`):
+When projecting higher-timeframe FX Beta onto a lower-timeframe execution chart (`InpTimeframe > Period()`):
 
 ```text
   HTF Domain (e.g. H1)
@@ -132,7 +130,7 @@ When projecting higher-timeframe Beta onto a lower-timeframe execution chart (`I
      Flat Step 0           Flat Step 1           Flat Step 2           Forming Block (Live)
 ```
 
-1. **Multi-Symbol Readiness Guard:** `EnsureAllDataReady()` validates the target symbol plus all 7 basket symbols (or the custom benchmark symbol) via `CDataSync::EnsureHTFDataReady(...)`. During asynchronous server downloads, `OnTimer()` polls once per second and triggers `ChartRedraw(0)` once all symbols are ready. If transient missing data occurs on live ticks (`prev_calculated > 0`), `OnCalculate()` returns `prev_calculated` rather than `0`, preserving existing plotted history.
+1. **Multi-Symbol Readiness Guard:** `EnsureAllDataReady()` validates the target symbol (if MTF) plus all 7 USD basket symbols via `CDataSync::EnsureHTFDataReady(...)`. During asynchronous server downloads, `OnTimer()` polls once per second and triggers `ChartRedraw(0)` once all symbols are ready. Transient missing data on live ticks (`prev_calculated > 0`) returns `prev_calculated` rather than `0`, preserving existing plotted history.
 2. **Atomic HTF Sync & Sweep:** On startup or HTF bar closure, `CopyRates()` pulls up to `InpMaxBars` HTF bars for `_Symbol`, executes `CFXBetaCalculator` on the HTF domain, and maps results onto LTF candles via an $O(N)$ **Two-Pointer Chronological Sweep**.
 3. **Live-Tick RAM Snapping:** Intra-bar ticks update only `live_idx = g_htf_count - 1` via Chan’s $O(1)$ formula and vector-assign the active forming LTF block located via $O(\log N)$ `ArrayBsearch()`.
 
@@ -145,14 +143,12 @@ When projecting higher-timeframe Beta onto a lower-timeframe execution chart (`I
 - **`InpTimeframe`** (*default: `PERIOD_CURRENT`*): Calculation timeframe (`PERIOD_CURRENT` or higher HTF `PERIOD_M15` to `PERIOD_MN1`).
 - **`InpMaxBars`** (*default: `3000`*): Maximum lookback horizon (minimum enforced: `200`).
 
-### === Beta Core Settings ===
+### === FX Beta Core Settings ===
 
 - **`InpBetaPeriod`** (*default: `20`*): Rolling lookback window of log-returns (minimum enforced: `3`).
-- **`InpBenchMode`** (*default: `BENCH_EW_USD_INDEX`*): Selects `BENCH_EW_USD_INDEX` or `BENCH_CUSTOM_SYMBOL`.
-- **`InpCustomBench`** (*default: `"DXY"`*): Custom benchmark symbol name when `InpBenchMode = BENCH_CUSTOM_SYMBOL`.
 - **`InpOrientMode`** (*default: `FX_ORIENT_ALIGNED`*): Selects `FX_ORIENT_ALIGNED` (Auto USD Base/Quote normalization) or `FX_ORIENT_RAW`.
 
-### === Forex Basket Symbols (When EW USD Index Active) ===
+### === Forex Basket Symbols (7-Pair Equal-Weighted USD) ===
 
 - **`InpSymbolPrefix`** (*default: `""`*): Broker symbol prefix (e.g., `"FX:"`).
 - **`InpSymbolSuffix`** (*default: `""`*): Broker symbol suffix (e.g., `".m"`, `".raw"`).
@@ -229,18 +225,16 @@ When projecting higher-timeframe Beta onto a lower-timeframe execution chart (`I
 | **0** | `BufferBeta` | `INDICATOR_DATA` | Rolling Beta value (`EMPTY_VALUE` during warmup or degenerate benchmark variance) |
 | **1** | `BufferBetaColor` | `INDICATOR_COLOR_INDEX` | `0.0` = Neutral, `1.0` = Pos Normal, `2.0` = Pos High, `3.0` = Neg Normal, `4.0` = Neg High |
 
-*All buffers strictly maintain non-series chronological ordering internally (`ArraySetAsSeries = false`), with the live bar at `rates_total - 1`.*
+*All buffers strictly preserve non-series chronological ordering internally (`ArraySetAsSeries = false`), with the live bar at `rates_total - 1`.*
 
 ### Expert Advisor / Quantitative Integration (`iCustom`)
 
 ```mql5
-//--- Create handle for Native or MTF FX Beta Pro (Aligned against EW USD Index)
+//--- Create handle for Native or MTF FX Beta Pro (v2.00 - Specialized EW-USD)
 int handle = iCustom(_Symbol, _Period, "FX_Beta_Pro",
                      PERIOD_CURRENT,             // InpTimeframe
                      3000,                       // InpMaxBars
                      20,                         // InpBetaPeriod
-                     BENCH_EW_USD_INDEX,         // InpBenchMode
-                     "DXY",                      // InpCustomBench
                      FX_ORIENT_ALIGNED,          // InpOrientMode
                      "",                         // InpSymbolPrefix
                      "",                         // InpSymbolSuffix
