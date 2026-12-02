@@ -1,27 +1,17 @@
 //+------------------------------------------------------------------+
 //|                                            FX_Beta_Calculator.mqh|
-//|      Quantitative Engine for Single-Symbol Rolling FX Beta       |
-//|      VERSION 1.10: Focused Single-Symbol Engine, Fixed ref_time  |
-//|                    Propagation & Chan O(1) Live-Tick Pipeline    |
+//|      Quantitative Engine for FX-Specific Rolling Beta            |
+//|      VERSION 2.00: Pure Equal-Weighted G8 USD Benchmark Engine,  |
+//|                    Auto USD Base/Quote & Chan O(1) Live-Tick     |
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright "Copyright 2026, xxxxxxxx"
-#property version   "1.10"
+#property version   "2.00"
 
 #ifndef FX_BETA_CALCULATOR_MQH
 #define FX_BETA_CALCULATOR_MQH
 
 #include <MyIncludes\USD_Index_Calculator.mqh>
-
-//--- Benchmark Source Mode Enum
-#ifndef ENUM_BETA_BENCH_MODE_DEFINED
-#define ENUM_BETA_BENCH_MODE_DEFINED
-enum ENUM_BETA_BENCH_MODE
-  {
-   BENCH_EW_USD_INDEX,     // Equal-Weighted 7-Pair G8 USD Index
-   BENCH_CUSTOM_SYMBOL     // Custom Benchmark Symbol (e.g., DXY, BTCUSD)
-  };
-#endif
 
 //--- Pair Orientation Normalization Enum
 #ifndef ENUM_FX_ORIENT_MODE_DEFINED
@@ -45,18 +35,16 @@ enum ENUM_BETA_COLOR_MODE
 #endif
 
 //+==================================================================+
-//| CLASS: CFXBetaCalculator (Single-Symbol Focused Engine)          |
+//| CLASS: CFXBetaCalculator (FX-Specific Single-Symbol Engine)      |
 //+==================================================================+
 class CFXBetaCalculator
   {
 private:
-   //--- Embedded Composition Engine
+   //--- Embedded 7-Pair Equal-Weighted USD Index Engine
    CUSDIndexCalculator  m_usd_idx_calc;
 
    //--- Core Configuration
    string               m_target_symbol;
-   ENUM_BETA_BENCH_MODE m_bench_mode;
-   string               m_custom_bench_sym;
    ENUM_FX_ORIENT_MODE  m_orient_mode;
    ENUM_BETA_COLOR_MODE m_color_mode;
    int                  m_beta_period;
@@ -108,8 +96,6 @@ public:
                     ~CFXBetaCalculator(void) {}
 
    bool                 Init(const string target_symbol,
-                             const ENUM_BETA_BENCH_MODE bench_mode,
-                             const string custom_bench_sym,
                              const string sym_eurusd, const string sym_gbpusd,
                              const string sym_audusd, const string sym_nzdusd,
                              const string sym_usdjpy, const string sym_usdchf,
@@ -137,8 +123,6 @@ public:
 //| Constructor                                                      |
 //+------------------------------------------------------------------+
 CFXBetaCalculator::CFXBetaCalculator(void) : m_target_symbol(""),
-   m_bench_mode(BENCH_EW_USD_INDEX),
-   m_custom_bench_sym(""),
    m_orient_mode(FX_ORIENT_ALIGNED),
    m_color_mode(BETA_COLOR_REGIME),
    m_beta_period(20),
@@ -168,24 +152,11 @@ CFXBetaCalculator::CFXBetaCalculator(void) : m_target_symbol(""),
   }
 
 //+------------------------------------------------------------------+
-//| Resolve USD Base/Quote Sign for Target Broker Symbol             |
+//| Resolve USD Base/Quote Sign for Target FX Pair                   |
 //+------------------------------------------------------------------+
 double CFXBetaCalculator::ResolvePairSign(const string symbol) const
   {
    if(m_orient_mode == FX_ORIENT_RAW)
-      return 1.0;
-
-// Only apply USD Base/Quote orientation flip when benchmark measures USD strength
-   bool is_usd_strength_bench = (m_bench_mode == BENCH_EW_USD_INDEX);
-   if(!is_usd_strength_bench)
-     {
-      string upper_b = m_custom_bench_sym;
-      StringToUpper(upper_b);
-      if(StringFind(upper_b, "DXY") >= 0 || StringFind(upper_b, "USDX") >= 0)
-         is_usd_strength_bench = true;
-     }
-
-   if(!is_usd_strength_bench)
       return 1.0;
 
    string base   = SymbolInfoString(symbol, SYMBOL_CURRENCY_BASE);
@@ -207,15 +178,13 @@ double CFXBetaCalculator::ResolvePairSign(const string symbol) const
    if(pos > 0)
       return -1.0;
 
-   return 1.0;
+   return 1.0; // Non-USD FX crosses remain uninverted
   }
 
 //+------------------------------------------------------------------+
 //| Initialization                                                   |
 //+------------------------------------------------------------------+
 bool CFXBetaCalculator::Init(const string target_symbol,
-                             const ENUM_BETA_BENCH_MODE bench_mode,
-                             const string custom_bench_sym,
                              const string sym_eurusd, const string sym_gbpusd,
                              const string sym_audusd, const string sym_nzdusd,
                              const string sym_usdjpy, const string sym_usdchf,
@@ -234,33 +203,19 @@ bool CFXBetaCalculator::Init(const string target_symbol,
      }
    SymbolSelect(target_symbol, true);
 
-   m_target_symbol    = target_symbol;
-   m_bench_mode       = bench_mode;
-   m_custom_bench_sym = custom_bench_sym;
-   m_orient_mode      = orient_mode;
-   m_color_mode       = color_mode;
-   m_beta_period      = MathMax(3, beta_period);
-   m_max_bars         = MathMax(200, max_bars);
-   m_high_lvl         = MathMax(0.1, high_beta_lvl);
-   m_low_lvl          = MathMax(0.0, MathMin(m_high_lvl, low_beta_lvl));
-   m_chan_factor      = (double)(m_beta_period - 1) / (double)m_beta_period;
+   m_target_symbol = target_symbol;
+   m_orient_mode   = orient_mode;
+   m_color_mode    = color_mode;
+   m_beta_period   = MathMax(3, beta_period);
+   m_max_bars      = MathMax(200, max_bars);
+   m_high_lvl      = MathMax(0.1, high_beta_lvl);
+   m_low_lvl       = MathMax(0.0, MathMin(m_high_lvl, low_beta_lvl));
+   m_chan_factor   = (double)(m_beta_period - 1) / (double)m_beta_period;
 
-   if(m_bench_mode == BENCH_EW_USD_INDEX)
-     {
-      if(!m_usd_idx_calc.Init(sym_eurusd, sym_gbpusd, sym_audusd, sym_nzdusd,
-                              sym_usdjpy, sym_usdchf, sym_usdcad,
-                              USDX_MODE_INDEX_100, USDX_COLOR_SINGLE, m_max_bars))
-         return false;
-     }
-   else
-     {
-      if(!SymbolInfoInteger(m_custom_bench_sym, SYMBOL_EXIST))
-        {
-         PrintFormat("Critical Error: Custom benchmark symbol '%s' does not exist.", m_custom_bench_sym);
-         return false;
-        }
-      SymbolSelect(m_custom_bench_sym, true);
-     }
+   if(!m_usd_idx_calc.Init(sym_eurusd, sym_gbpusd, sym_audusd, sym_nzdusd,
+                           sym_usdjpy, sym_usdchf, sym_usdcad,
+                           USDX_MODE_INDEX_100, USDX_COLOR_SINGLE, m_max_bars))
+      return false;
 
    m_pair_sign        = ResolvePairSign(m_target_symbol);
    m_is_primed        = false;
@@ -408,37 +363,9 @@ bool CFXBetaCalculator::RunFullSync(const ENUM_TIMEFRAMES calc_tf, const int rat
       ArraySetAsSeries(m_target_ret,      false);
      }
 
-// 1. Acquire Benchmark Series (EW USD Index or Custom Symbol)
-   if(m_bench_mode == BENCH_EW_USD_INDEX)
-     {
-      if(!m_usd_idx_calc.Calculate(calc_tf, rates_total, 0, ref_time, m_bench_price, m_bench_dummy_col))
-         return false;
-     }
-   else
-     {
-      MqlRates bench_rates[];
-      int avail = iBars(m_custom_bench_sym, calc_tf);
-      int req   = MathMin(avail, m_max_bars + 200);
-      int copied = CopyRates(m_custom_bench_sym, calc_tf, 0, req, bench_rates);
-      if(copied < m_beta_period + 5)
-         return false;
-
-      datetime oldest_b = bench_rates[0].time;
-      int ptr = 0;
-      int history_start = MathMax(0, rates_total - m_max_bars);
-
-      for(int i = 0; i < rates_total; i++)
-        {
-         if(i < history_start || ref_time[i] < oldest_b)
-           {
-            m_bench_price[i] = EMPTY_VALUE;
-            continue;
-           }
-         while(ptr + 1 < copied && bench_rates[ptr + 1].time <= ref_time[i])
-            ptr++;
-         m_bench_price[i] = bench_rates[ptr].close;
-        }
-     }
+// 1. Acquire Equal-Weighted USD Index Benchmark Series
+   if(!m_usd_idx_calc.Calculate(calc_tf, rates_total, 0, ref_time, m_bench_price, m_bench_dummy_col))
+      return false;
 
 // 2. Locate first valid benchmark anchor and first valid return index
    int first_valid = 0;
@@ -512,7 +439,6 @@ bool CFXBetaCalculator::UpdateClosedAndLiveBars(const ENUM_TIMEFRAMES calc_tf, c
    if(closed_idx <= m_first_beta_idx + 1)
       return RunFullSync(calc_tf, rates_total, ref_time, ref_close, out_beta, out_color);
 
-// Resize internal return registers with reserve capacity (preserves existing data)
    if(ArraySize(m_bench_price) != rates_total)
      {
       ArrayResize(m_bench_price,     rates_total, 2048);
@@ -521,28 +447,9 @@ bool CFXBetaCalculator::UpdateClosedAndLiveBars(const ENUM_TIMEFRAMES calc_tf, c
       ArrayResize(m_target_ret,      rates_total, 2048);
      }
 
-// 1. Update Benchmark Prices for Closed & Live Bars
-   if(m_bench_mode == BENCH_EW_USD_INDEX)
-     {
-      if(!m_usd_idx_calc.Calculate(calc_tf, rates_total, rates_total - 1, ref_time, m_bench_price, m_bench_dummy_col))
-         return false;
-     }
-   else
-     {
-      MqlRates r4[];
-      int copied = CopyRates(m_custom_bench_sym, calc_tf, 0, 4, r4);
-      if(copied < 1)
-         return false;
-
-      double c_closed = m_prev_bench_close;
-      for(int k = 0; k < copied; k++)
-        {
-         if(r4[k].time <= ref_time[closed_idx])
-            c_closed = r4[k].close;
-        }
-      m_bench_price[closed_idx] = c_closed;
-      m_bench_price[live_idx]   = r4[copied - 1].close;
-     }
+// 1. Update EW USD Index Benchmark for Closed & Live Bars
+   if(!m_usd_idx_calc.Calculate(calc_tf, rates_total, rates_total - 1, ref_time, m_bench_price, m_bench_dummy_col))
+      return false;
 
 // 2. Finalize Closed Bar Returns & Exact Window Beta
    double b_prev_closed = m_bench_price[closed_idx - 1];
@@ -598,24 +505,12 @@ bool CFXBetaCalculator::UpdateLiveTickOnly(const ENUM_TIMEFRAMES calc_tf, const 
    if(live_idx <= m_first_beta_idx)
       return false;
 
-   double b_live = EMPTY_VALUE;
-   if(m_bench_mode == BENCH_EW_USD_INDEX)
-     {
-      if(!m_usd_idx_calc.Calculate(calc_tf, rates_total, rates_total, ref_time, m_bench_price, m_bench_dummy_col))
-         return false;
-      b_live = m_bench_price[live_idx];
-     }
-   else
-     {
-      MqlRates r2[];
-      int copied = CopyRates(m_custom_bench_sym, calc_tf, 0, 2, r2);
-      if(copied < 1)
-         return false;
-      b_live = r2[copied - 1].close;
-      m_bench_price[live_idx] = b_live;
-     }
+   if(!m_usd_idx_calc.Calculate(calc_tf, rates_total, rates_total, ref_time, m_bench_price, m_bench_dummy_col))
+      return false;
 
+   double b_live = m_bench_price[live_idx];
    double t_live = ref_close[live_idx];
+
    double rx = (b_live > 1.0e-12 && m_prev_bench_close > 1.0e-12) ? MathLog(b_live / m_prev_bench_close) : 0.0;
    double ry = (t_live > 1.0e-12 && m_prev_target_close > 1.0e-12) ? (m_pair_sign * MathLog(t_live / m_prev_target_close)) : 0.0;
 
