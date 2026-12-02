@@ -3,15 +3,15 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "1.10" // Fixed ref_time propagation, uniform level styles & transient data guard
-#property description "Rolling Forex Beta Oscillator against Equal-Weighted G8 USD Index (or Custom Benchmark)."
+#property version     "2.00" // Specialized FX Edition: Pure EW-USD Benchmark, Auto-Orientation & Chan O(1)
+#property description "FX-Specific Rolling Beta Oscillator against Equal-Weighted 7-Pair G8 USD Index."
 #property description "Features Auto USD Base/Quote Orientation Alignment, Chan O(1) Live-Tick Math & MTF Fast-Path."
 
 #property indicator_separate_window
 #property indicator_buffers 2
 #property indicator_plots   1
 
-//--- Plot 0: Rolling Beta (5-Zone Colored Line) ---
+//--- Plot 0: Rolling FX Beta (5-Zone Colored Line) ---
 #property indicator_label1  "FX Beta"
 #property indicator_type1   DRAW_COLOR_LINE
 #property indicator_color1  clrDarkGray, clrMediumSeaGreen, clrDodgerBlue, clrCoral, clrCrimson
@@ -27,16 +27,14 @@ input group "=== Timeframe & History Settings ==="
 input ENUM_TIMEFRAMES      InpTimeframe      = PERIOD_CURRENT;     // Calculation Timeframe (Current or HTF)
 input int                  InpMaxBars        = 3000;               // Maximum Calculation Bars
 
-input group "=== Beta Core Settings ==="
+input group "=== FX Beta Core Settings ==="
 input int                  InpBetaPeriod     = 20;                 // Rolling Beta Lookback Period
-input ENUM_BETA_BENCH_MODE InpBenchMode      = BENCH_EW_USD_INDEX; // Benchmark Source (EW USD Index / Custom)
-input string               InpCustomBench    = "DXY";              // Custom Benchmark Symbol (If Custom Selected)
 input ENUM_FX_ORIENT_MODE  InpOrientMode     = FX_ORIENT_ALIGNED;  // Pair Orientation (Auto-Aligned / Raw Chart)
 
 //+------------------------------------------------------------------+
 //|                                                                  |
 //+------------------------------------------------------------------+
-input group "=== Forex Basket Symbols (When EW USD Index Active) ==="
+input group "=== Forex Basket Symbols (7-Pair Equal-Weighted USD) ==="
 input string               InpSymbolPrefix   = "";                 // Broker Symbol Prefix (e.g. "FX:")
 input string               InpSymbolSuffix   = "";                 // Broker Symbol Suffix (e.g. ".m", ".raw")
 input string               InpSymEURUSD      = "EURUSD";           // EUR/USD Base Name
@@ -85,24 +83,16 @@ int             g_htf_count     = 0;
 datetime        g_last_htf_time = 0;
 
 //+------------------------------------------------------------------+
-//| Helper: Check Data Readiness for Benchmark & Target Symbol       |
+//| Helper: Check Data Readiness for 7-Pair USD Basket & Target      |
 //+------------------------------------------------------------------+
 bool EnsureAllDataReady(const ENUM_TIMEFRAMES tf, const int required_bars)
   {
    if(g_is_mtf_mode && !CDataSync::EnsureHTFDataReady(_Symbol, tf, required_bars))
       return false;
 
-   if(InpBenchMode == BENCH_EW_USD_INDEX)
+   for(int s = 0; s < USD_BASKET_SIZE; s++)
      {
-      for(int s = 0; s < USD_BASKET_SIZE; s++)
-        {
-         if(!CDataSync::EnsureHTFDataReady(g_calculator.GetBasketSymbol(s), tf, required_bars))
-            return false;
-        }
-     }
-   else
-     {
-      if(!CDataSync::EnsureHTFDataReady(InpCustomBench, tf, required_bars))
+      if(!CDataSync::EnsureHTFDataReady(g_calculator.GetBasketSymbol(s), tf, required_bars))
          return false;
      }
    return true;
@@ -181,7 +171,7 @@ int OnInit()
       IndicatorSetInteger(INDICATOR_LEVELS, 0);
      }
 
-// 6. Initialize Core FX Beta Calculator
+// 6. Initialize Specialized FX Beta Calculator
    string s0 = InpSymbolPrefix + InpSymEURUSD + InpSymbolSuffix;
    string s1 = InpSymbolPrefix + InpSymGBPUSD + InpSymbolSuffix;
    string s2 = InpSymbolPrefix + InpSymAUDUSD + InpSymbolSuffix;
@@ -190,8 +180,7 @@ int OnInit()
    string s5 = InpSymbolPrefix + InpSymUSDCHF + InpSymbolSuffix;
    string s6 = InpSymbolPrefix + InpSymUSDCAD + InpSymbolSuffix;
 
-   if(!g_calculator.Init(_Symbol, InpBenchMode, InpCustomBench,
-                         s0, s1, s2, s3, s4, s5, s6,
+   if(!g_calculator.Init(_Symbol, s0, s1, s2, s3, s4, s5, s6,
                          InpBetaPeriod, InpOrientMode, InpColorMode,
                          InpHighBetaLvl, InpLowBetaLvl, InpMaxBars))
      {
@@ -199,11 +188,10 @@ int OnInit()
       return INIT_PARAMETERS_INCORRECT;
      }
 
-   string bench_str  = (InpBenchMode == BENCH_EW_USD_INDEX) ? "EW-USD" : InpCustomBench;
    string orient_str = (InpOrientMode == FX_ORIENT_ALIGNED) ? "Aligned" : "Raw";
    string tf_str     = g_is_mtf_mode ? (" [" + EnumToString(g_calc_timeframe) + "]") : "";
 
-   string short_name = StringFormat("FX Beta(%d | %s | %s)%s", InpBetaPeriod, bench_str, orient_str, tf_str);
+   string short_name = StringFormat("FX Beta(%d | %s)%s", InpBetaPeriod, orient_str, tf_str);
    IndicatorSetString(INDICATOR_SHORTNAME, short_name);
    PlotIndexSetString(0, PLOT_LABEL, "FX Beta");
 
