@@ -3,15 +3,15 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "1.00" // Enterprise Edition: Rolling FX Alpha vs EW USD Index, Chan O(1) & MTF Fast-Path
-#property description "Rolling Forex Alpha Oscillator measuring excess return beyond USD benchmark exposure."
+#property version     "2.00" // Specialized FX Edition: Pure EW-USD Benchmark, Chan O(1) & MTF Fast-Path
+#property description "FX-Specific Rolling Alpha Oscillator against Equal-Weighted 7-Pair G8 USD Index."
 #property description "Supports Cum%, bps/bar, and Residual t-Stat scales with Chart/USD perspectives & MTF Fast-Path."
 
 #property indicator_separate_window
 #property indicator_buffers 2
 #property indicator_plots   1
 
-//--- Plot 0: Rolling Alpha (5-Zone Colored Line / Histogram) ---
+//--- Plot 0: Rolling FX Alpha (5-Zone Colored Line / Histogram) ---
 #property indicator_label1  "FX Alpha"
 #property indicator_type1   DRAW_COLOR_LINE
 #property indicator_color1  clrDarkGray, clrMediumSeaGreen, clrDodgerBlue, clrCoral, clrCrimson
@@ -37,17 +37,15 @@ input group "=== Timeframe & History Settings ==="
 input ENUM_TIMEFRAMES       InpTimeframe      = PERIOD_CURRENT;      // Calculation Timeframe (Current or HTF)
 input int                   InpMaxBars        = 3000;                // Maximum Calculation Bars
 
-input group "=== Alpha Core Settings ==="
+input group "=== FX Alpha Core Settings ==="
 input int                   InpAlphaPeriod    = 20;                  // Rolling Regression Window (Min: 4)
-input ENUM_ALPHA_BENCH_MODE InpBenchMode      = ALPHA_BENCH_EW_USD;  // Benchmark Source (EW USD Index / Custom)
-input string                InpCustomBench    = "DXY";               // Custom Benchmark Symbol (If Custom Selected)
 input ENUM_ALPHA_DIR_MODE   InpDirMode        = ALPHA_DIR_CHART;     // Direction Perspective (Chart / Non-USD vs USD)
 input ENUM_ALPHA_SCALE_MODE InpScaleMode      = ALPHA_SCALE_CUM_PCT; // Output Scale (Cum% / bps per bar / t-Stat IR)
 
 //+------------------------------------------------------------------+
 //|                                                                  |
 //+------------------------------------------------------------------+
-input group "=== Forex Basket Symbols (When EW USD Index Active) ==="
+input group "=== Forex Basket Symbols (7-Pair Equal-Weighted USD) ==="
 input string                InpSymbolPrefix   = "";                  // Broker Symbol Prefix (e.g. "FX:")
 input string                InpSymbolSuffix   = "";                  // Broker Symbol Suffix (e.g. ".m", ".raw")
 input string                InpSymEURUSD      = "EURUSD";            // EUR/USD Base Name
@@ -97,24 +95,16 @@ int             g_htf_count     = 0;
 datetime        g_last_htf_time = 0;
 
 //+------------------------------------------------------------------+
-//| Helper: Check Data Readiness for Benchmark & Target Symbol       |
+//| Helper: Check Data Readiness for 7-Pair USD Basket & Target      |
 //+------------------------------------------------------------------+
 bool EnsureAllDataReady(const ENUM_TIMEFRAMES tf, const int required_bars)
   {
    if(g_is_mtf_mode && !CDataSync::EnsureHTFDataReady(_Symbol, tf, required_bars))
       return false;
 
-   if(InpBenchMode == ALPHA_BENCH_EW_USD)
+   for(int s = 0; s < USD_BASKET_SIZE; s++)
      {
-      for(int s = 0; s < USD_BASKET_SIZE; s++)
-        {
-         if(!CDataSync::EnsureHTFDataReady(g_calculator.GetBasketSymbol(s), tf, required_bars))
-            return false;
-        }
-     }
-   else
-     {
-      if(!CDataSync::EnsureHTFDataReady(InpCustomBench, tf, required_bars))
+      if(!CDataSync::EnsureHTFDataReady(g_calculator.GetBasketSymbol(s), tf, required_bars))
          return false;
      }
    return true;
@@ -215,7 +205,7 @@ int OnInit()
       IndicatorSetInteger(INDICATOR_LEVELS, 0);
      }
 
-// 6. Initialize Core FX Alpha Calculator
+// 6. Initialize Specialized FX Alpha Calculator
    string s0 = InpSymbolPrefix + InpSymEURUSD + InpSymbolSuffix;
    string s1 = InpSymbolPrefix + InpSymGBPUSD + InpSymbolSuffix;
    string s2 = InpSymbolPrefix + InpSymAUDUSD + InpSymbolSuffix;
@@ -224,8 +214,7 @@ int OnInit()
    string s5 = InpSymbolPrefix + InpSymUSDCHF + InpSymbolSuffix;
    string s6 = InpSymbolPrefix + InpSymUSDCAD + InpSymbolSuffix;
 
-   if(!g_calculator.Init(_Symbol, InpBenchMode, InpCustomBench,
-                         s0, s1, s2, s3, s4, s5, s6,
+   if(!g_calculator.Init(_Symbol, s0, s1, s2, s3, s4, s5, s6,
                          InpAlphaPeriod, InpDirMode, InpScaleMode, InpColorMode,
                          InpHighAlphaLvl, InpLowAlphaLvl, InpMaxBars))
      {
@@ -233,14 +222,13 @@ int OnInit()
       return INIT_PARAMETERS_INCORRECT;
      }
 
-   string bench_str = (InpBenchMode == ALPHA_BENCH_EW_USD) ? "EW-USD" : InpCustomBench;
    string dir_str   = (InpDirMode == ALPHA_DIR_CHART) ? "Chart" : "vsUSD";
    string scale_str = (InpScaleMode == ALPHA_SCALE_CUM_PCT) ? "Cum%" :
                       ((InpScaleMode == ALPHA_SCALE_BPS_BAR) ? "bps" : "tStat");
    string tf_str    = g_is_mtf_mode ? (" [" + EnumToString(g_calc_timeframe) + "]") : "";
 
-   string short_name = StringFormat("FX Alpha(%d | %s | %s %s)%s",
-                                    InpAlphaPeriod, bench_str, dir_str, scale_str, tf_str);
+   string short_name = StringFormat("FX Alpha(%d | %s %s)%s",
+                                    InpAlphaPeriod, dir_str, scale_str, tf_str);
 
    IndicatorSetString(INDICATOR_SHORTNAME, short_name);
    PlotIndexSetString(0, PLOT_LABEL, "FX Alpha");
