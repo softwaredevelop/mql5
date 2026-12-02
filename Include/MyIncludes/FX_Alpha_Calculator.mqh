@@ -1,27 +1,17 @@
 //+------------------------------------------------------------------+
 //|                                           FX_Alpha_Calculator.mqh|
-//|      Quantitative Engine for Single-Symbol Rolling FX Alpha      |
-//|      VERSION 1.00: Composition over CUSDIndexCalculator,         |
+//|      Quantitative Engine for FX-Specific Rolling Alpha           |
+//|      VERSION 2.00: Pure Equal-Weighted G8 USD Benchmark Engine,  |
 //|                    Cum%, bps/bar & Residual t-Stat (Chan O(1))   |
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright "Copyright 2026, xxxxxxxx"
-#property version   "1.00"
+#property version   "2.00"
 
 #ifndef FX_ALPHA_CALCULATOR_MQH
 #define FX_ALPHA_CALCULATOR_MQH
 
 #include <MyIncludes\USD_Index_Calculator.mqh>
-
-//--- Benchmark Source Mode Enum
-#ifndef ENUM_ALPHA_BENCH_MODE_DEFINED
-#define ENUM_ALPHA_BENCH_MODE_DEFINED
-enum ENUM_ALPHA_BENCH_MODE
-  {
-   ALPHA_BENCH_EW_USD,     // Equal-Weighted 7-Pair G8 USD Index
-   ALPHA_BENCH_CUSTOM      // Custom Benchmark Symbol (e.g., DXY, BTCUSD)
-  };
-#endif
 
 //--- Alpha Directional Perspective Enum
 #ifndef ENUM_ALPHA_DIR_MODE_DEFINED
@@ -29,7 +19,7 @@ enum ENUM_ALPHA_BENCH_MODE
 enum ENUM_ALPHA_DIR_MODE
   {
    ALPHA_DIR_CHART,        // Chart Direction (+Alpha = Long Edge, -Alpha = Short Edge)
-   ALPHA_DIR_VS_USD        // Non-USD Currency Strength (+Alpha = Base/Quote Non-USD Strong vs USD)
+   ALPHA_DIR_VS_USD        // Non-USD Currency Strength (+Alpha = Non-USD Strong vs USD)
   };
 #endif
 
@@ -56,18 +46,16 @@ enum ENUM_ALPHA_COLOR_MODE
 #endif
 
 //+==================================================================+
-//| CLASS: CFXAlphaCalculator (Single-Symbol Focused Engine)         |
+//| CLASS: CFXAlphaCalculator (FX-Specific Single-Symbol Engine)     |
 //+==================================================================+
 class CFXAlphaCalculator
   {
 private:
-   //--- Embedded Composition Engine
+   //--- Embedded 7-Pair Equal-Weighted USD Index Engine
    CUSDIndexCalculator   m_usd_idx_calc;
 
    //--- Core Configuration
    string                m_target_symbol;
-   ENUM_ALPHA_BENCH_MODE m_bench_mode;
-   string                m_custom_bench_sym;
    ENUM_ALPHA_DIR_MODE   m_dir_mode;
    ENUM_ALPHA_SCALE_MODE m_scale_mode;
    ENUM_ALPHA_COLOR_MODE m_color_mode;
@@ -125,8 +113,6 @@ public:
                     ~CFXAlphaCalculator(void) {}
 
    bool                  Init(const string target_symbol,
-                              const ENUM_ALPHA_BENCH_MODE bench_mode,
-                              const string custom_bench_sym,
                               const string sym_eurusd, const string sym_gbpusd,
                               const string sym_audusd, const string sym_nzdusd,
                               const string sym_usdjpy, const string sym_usdchf,
@@ -155,8 +141,6 @@ public:
 //| Constructor                                                      |
 //+------------------------------------------------------------------+
 CFXAlphaCalculator::CFXAlphaCalculator(void) : m_target_symbol(""),
-   m_bench_mode(ALPHA_BENCH_EW_USD),
-   m_custom_bench_sym(""),
    m_dir_mode(ALPHA_DIR_CHART),
    m_scale_mode(ALPHA_SCALE_CUM_PCT),
    m_color_mode(ALPHA_COLOR_REGIME),
@@ -224,8 +208,6 @@ double CFXAlphaCalculator::ResolveOutputSign(const string symbol) const
 //| Initialization                                                   |
 //+------------------------------------------------------------------+
 bool CFXAlphaCalculator::Init(const string target_symbol,
-                              const ENUM_ALPHA_BENCH_MODE bench_mode,
-                              const string custom_bench_sym,
                               const string sym_eurusd, const string sym_gbpusd,
                               const string sym_audusd, const string sym_nzdusd,
                               const string sym_usdjpy, const string sym_usdchf,
@@ -245,38 +227,24 @@ bool CFXAlphaCalculator::Init(const string target_symbol,
      }
    SymbolSelect(target_symbol, true);
 
-   m_target_symbol    = target_symbol;
-   m_bench_mode       = bench_mode;
-   m_custom_bench_sym = custom_bench_sym;
-   m_dir_mode         = dir_mode;
-   m_scale_mode       = scale_mode;
-   m_color_mode       = color_mode;
-   m_alpha_period     = MathMax(4, alpha_period); // Requires N >= 4 for N-2 >= 2 residual DOF
-   m_max_bars         = MathMax(200, max_bars);
-   m_high_lvl         = MathMax(0.001, high_alpha_lvl);
-   m_low_lvl          = MathMax(0.0, MathMin(m_high_lvl, low_alpha_lvl));
+   m_target_symbol = target_symbol;
+   m_dir_mode      = dir_mode;
+   m_scale_mode    = scale_mode;
+   m_color_mode    = color_mode;
+   m_alpha_period  = MathMax(4, alpha_period); // Requires N >= 4 for N-2 >= 2 residual DOF
+   m_max_bars      = MathMax(200, max_bars);
+   m_high_lvl      = MathMax(0.001, high_alpha_lvl);
+   m_low_lvl       = MathMax(0.0, MathMin(m_high_lvl, low_alpha_lvl));
 
    m_inv_n       = 1.0 / (double)m_alpha_period;
    m_chan_factor = (double)(m_alpha_period - 1) * m_inv_n;
    m_sqrt_n      = MathSqrt((double)m_alpha_period);
    m_inv_nm2     = 1.0 / (double)(m_alpha_period - 2);
 
-   if(m_bench_mode == ALPHA_BENCH_EW_USD)
-     {
-      if(!m_usd_idx_calc.Init(sym_eurusd, sym_gbpusd, sym_audusd, sym_nzdusd,
-                              sym_usdjpy, sym_usdchf, sym_usdcad,
-                              USDX_MODE_INDEX_100, USDX_COLOR_SINGLE, m_max_bars))
-         return false;
-     }
-   else
-     {
-      if(!SymbolInfoInteger(m_custom_bench_sym, SYMBOL_EXIST))
-        {
-         PrintFormat("Critical Error: Custom benchmark symbol '%s' does not exist.", m_custom_bench_sym);
-         return false;
-        }
-      SymbolSelect(m_custom_bench_sym, true);
-     }
+   if(!m_usd_idx_calc.Init(sym_eurusd, sym_gbpusd, sym_audusd, sym_nzdusd,
+                           sym_usdjpy, sym_usdchf, sym_usdcad,
+                           USDX_MODE_INDEX_100, USDX_COLOR_SINGLE, m_max_bars))
+      return false;
 
    m_output_sign      = ResolveOutputSign(m_target_symbol);
    m_is_primed        = false;
@@ -452,37 +420,9 @@ bool CFXAlphaCalculator::RunFullSync(const ENUM_TIMEFRAMES calc_tf, const int ra
       ArraySetAsSeries(m_target_ret,      false);
      }
 
-// 1. Acquire Benchmark Series (EW USD Index or Custom Symbol)
-   if(m_bench_mode == ALPHA_BENCH_EW_USD)
-     {
-      if(!m_usd_idx_calc.Calculate(calc_tf, rates_total, 0, ref_time, m_bench_price, m_bench_dummy_col))
-         return false;
-     }
-   else
-     {
-      MqlRates bench_rates[];
-      int avail = iBars(m_custom_bench_sym, calc_tf);
-      int req   = MathMin(avail, m_max_bars + 200);
-      int copied = CopyRates(m_custom_bench_sym, calc_tf, 0, req, bench_rates);
-      if(copied < m_alpha_period + 5)
-         return false;
-
-      datetime oldest_b = bench_rates[0].time;
-      int ptr = 0;
-      int history_start = MathMax(0, rates_total - m_max_bars);
-
-      for(int i = 0; i < rates_total; i++)
-        {
-         if(i < history_start || ref_time[i] < oldest_b)
-           {
-            m_bench_price[i] = EMPTY_VALUE;
-            continue;
-           }
-         while(ptr + 1 < copied && bench_rates[ptr + 1].time <= ref_time[i])
-            ptr++;
-         m_bench_price[i] = bench_rates[ptr].close;
-        }
-     }
+// 1. Acquire Equal-Weighted USD Index Benchmark Series
+   if(!m_usd_idx_calc.Calculate(calc_tf, rates_total, 0, ref_time, m_bench_price, m_bench_dummy_col))
+      return false;
 
 // 2. Locate first valid benchmark anchor and first valid return index
    int first_valid = 0;
@@ -556,7 +496,6 @@ bool CFXAlphaCalculator::UpdateClosedAndLiveBars(const ENUM_TIMEFRAMES calc_tf, 
    if(closed_idx <= m_first_alpha_idx + 1)
       return RunFullSync(calc_tf, rates_total, ref_time, ref_close, out_alpha, out_color);
 
-// Resize internal return registers with reserve capacity (preserves existing data)
    if(ArraySize(m_bench_price) != rates_total)
      {
       ArrayResize(m_bench_price,     rates_total, 2048);
@@ -565,28 +504,9 @@ bool CFXAlphaCalculator::UpdateClosedAndLiveBars(const ENUM_TIMEFRAMES calc_tf, 
       ArrayResize(m_target_ret,      rates_total, 2048);
      }
 
-// 1. Update Benchmark Prices for Closed & Live Bars
-   if(m_bench_mode == ALPHA_BENCH_EW_USD)
-     {
-      if(!m_usd_idx_calc.Calculate(calc_tf, rates_total, rates_total - 1, ref_time, m_bench_price, m_bench_dummy_col))
-         return false;
-     }
-   else
-     {
-      MqlRates r4[];
-      int copied = CopyRates(m_custom_bench_sym, calc_tf, 0, 4, r4);
-      if(copied < 1)
-         return false;
-
-      double c_closed = m_prev_bench_close;
-      for(int k = 0; k < copied; k++)
-        {
-         if(r4[k].time <= ref_time[closed_idx])
-            c_closed = r4[k].close;
-        }
-      m_bench_price[closed_idx] = c_closed;
-      m_bench_price[live_idx]   = r4[copied - 1].close;
-     }
+// 1. Update EW USD Index Benchmark for Closed & Live Bars
+   if(!m_usd_idx_calc.Calculate(calc_tf, rates_total, rates_total - 1, ref_time, m_bench_price, m_bench_dummy_col))
+      return false;
 
 // 2. Finalize Closed Bar Returns & Exact Window Alpha
    double b_prev_closed = m_bench_price[closed_idx - 1];
@@ -645,24 +565,12 @@ bool CFXAlphaCalculator::UpdateLiveTickOnly(const ENUM_TIMEFRAMES calc_tf, const
    if(live_idx <= m_first_alpha_idx)
       return false;
 
-   double b_live = EMPTY_VALUE;
-   if(m_bench_mode == ALPHA_BENCH_EW_USD)
-     {
-      if(!m_usd_idx_calc.Calculate(calc_tf, rates_total, rates_total, ref_time, m_bench_price, m_bench_dummy_col))
-         return false;
-      b_live = m_bench_price[live_idx];
-     }
-   else
-     {
-      MqlRates r2[];
-      int copied = CopyRates(m_custom_bench_sym, calc_tf, 0, 2, r2);
-      if(copied < 1)
-         return false;
-      b_live = r2[copied - 1].close;
-      m_bench_price[live_idx] = b_live;
-     }
+   if(!m_usd_idx_calc.Calculate(calc_tf, rates_total, rates_total, ref_time, m_bench_price, m_bench_dummy_col))
+      return false;
 
+   double b_live = m_bench_price[live_idx];
    double t_live = ref_close[live_idx];
+
    double rx = (b_live > 1.0e-12 && m_prev_bench_close > 1.0e-12) ? MathLog(b_live / m_prev_bench_close) : 0.0;
    double ry = (t_live > 1.0e-12 && m_prev_target_close > 1.0e-12) ? MathLog(t_live / m_prev_target_close) : 0.0;
 
