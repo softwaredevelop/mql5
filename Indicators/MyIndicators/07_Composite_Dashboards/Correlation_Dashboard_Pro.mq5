@@ -3,8 +3,8 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "1.00" // Dual-Horizon Cross-Asset Correlation Scanner with Overlap/Bridge/Hold Sync & DirectX Shields
-#property description "Multi-Asset Dual-Timeframe Rolling Pearson Correlation Scanner against Benchmark (US500, VIX, BTC, etc.)."
+#property version     "1.10" // Tabularized Correlation_Widget_Pro Layout: Symbol | Bench | Corr
+#property description "Multi-Asset Rolling Pearson Correlation Scanner against Benchmark (US500, VIX, BTC, etc.)."
 #property description "Features 5-Zone Thermal Matrix, DirectX Anti-Bleed Shields & 1-Click Chart Symbol Switching."
 
 #property indicator_chart_window
@@ -26,29 +26,20 @@ enum ENUM_CORR_DASH_EVAL_BAR
 #endif
 
 //--- Input Parameters ---
-input group "=== Asset Selection & General Settings ==="
+input group "=== Asset Selection & Timeframe Settings ==="
 input string                   InpSymbols        = "";                       // Symbols (Comma-separated, empty = Market Watch)
 input int                      InpMaxSymbols     = 15;                       // Maximum Symbols to Display
+input ENUM_TIMEFRAMES          InpTimeframe      = PERIOD_CURRENT;           // Calculation Timeframe (Current or HTF)
 input ENUM_CORR_DASH_EVAL_BAR  InpEvalBar        = CORR_DASH_BAR_LIVE;       // Evaluated Bar (Live vs Closed)
 input int                      InpRefreshSeconds = 2;                        // Background Timer Fallback (Seconds)
 input int                      InpInstanceID     = 1;                        // Unique Dashboard Instance ID
 
-input group "=== Benchmark & Session Sync Settings ==="
+input group "=== Benchmark & Correlation Settings ==="
 input string                   InpBenchmarkSym   = "US500";                  // Benchmark Symbol (e.g., US500, USTEC, VIX, BTCUSD)
+input int                      InpCorrPeriod     = 20;                       // Rolling Observation Window (Min: 3)
 input ENUM_CORR_SYNC_MODE      InpSyncMode       = CORR_SYNC_ACTIVE_OVERLAP; // Session Sync Mode (Overlap / Bridge / Hold)
 input ENUM_CA_CORR_DATA_MODE   InpDataMode       = CA_CORR_LOG_RETURNS;      // Series Mode (Log-Returns vs Raw Prices)
 input bool                     InpInvertBench    = false;                    // Invert Benchmark Sign (e.g., for VIX)
-
-input group "=== Slot 1: Tactical Correlation Horizon ==="
-input string                   InpSlot1Label     = "Tact";                   // Slot 1 Header Prefix
-input ENUM_TIMEFRAMES          InpSlot1TF        = PERIOD_CURRENT;           // Slot 1 Timeframe
-input int                      InpSlot1Period    = 20;                       // Slot 1 Correlation Window (Min: 3)
-
-input group "=== Slot 2: Strategic Correlation Horizon ==="
-input bool                     InpShowSlot2      = true;                     // Display Strategic Slot 2 Column
-input string                   InpSlot2Label     = "Macro";                  // Slot 2 Header Prefix
-input ENUM_TIMEFRAMES          InpSlot2TF        = PERIOD_D1;                // Slot 2 Timeframe
-input int                      InpSlot2Period    = 20;                       // Slot 2 Correlation Window (Min: 3)
 
 //+------------------------------------------------------------------+
 //|                                                                  |
@@ -63,8 +54,8 @@ input color                    InpHeaderBG       = clrDarkSlateGray;         // 
 input color                    InpHeaderText     = clrWhite;                 // Header Text Color
 input color                    InpActiveSymBG    = clrSteelBlue;             // Active Chart Symbol Background
 input color                    InpActiveSymText  = clrWhite;                 // Active Chart Symbol Text
-input color                    InpSymBG          = clrLightGray;             // Inactive Symbol Background
-input color                    InpSymText        = clrBlack;                 // Inactive Symbol Text
+input color                    InpSymBG          = clrLightGray;             // Inactive Symbol / Bench Background
+input color                    InpSymText        = clrBlack;                 // Inactive Symbol / Bench Text
 input color                    InpColorNeutralBG = clrWhite;                 // Uncorrelated Background Color
 input color                    InpColorNeutralTx = clrDarkGray;              // Uncorrelated Text Color
 input color                    InpColorPosNorm   = clrMediumSeaGreen;        // Moderate Positive Background Color
@@ -75,17 +66,14 @@ input color                    InpColorNegStrong = clrCrimson;               // 
 //--- Persistent Working Buffers (Chronological, Zero Heap Churn) ---
 string   g_symbols[];
 int      g_symbols_total  = 0;
-MqlRates g_bench_s1[];
-int      g_bench_s1_cnt   = 0;
-MqlRates g_bench_s2[];
-int      g_bench_s2_cnt   = 0;
+MqlRates g_bench_rates[];
+int      g_bench_count    = 0;
 double   g_obs_x[];
 double   g_obs_y[];
 
 //--- Dashboard State ---
 string          g_prefix         = "";
-ENUM_TIMEFRAMES g_tf1            = PERIOD_CURRENT;
-ENUM_TIMEFRAMES g_tf2            = PERIOD_D1;
+ENUM_TIMEFRAMES g_calc_timeframe = PERIOD_CURRENT;
 bool            g_updating       = false;
 ulong           g_last_render_ms = 0;
 
@@ -148,56 +136,54 @@ void ParseSymbols(void)
   }
 
 //+------------------------------------------------------------------+
-//| Fetch Shared Benchmark History Once per Slot                     |
+//| Fetch Shared Benchmark History Once per Render Cycle             |
 //+------------------------------------------------------------------+
-bool PrepareSlotBenchmark(const ENUM_TIMEFRAMES tf, const int period, MqlRates &bench_arr[], int &out_cnt)
+bool PrepareBenchmarkHistory(void)
   {
-   out_cnt = 0;
-   int min_needed = period + 10;
-   int bench_req  = MathMax(period * 6 + 100, 600);
+   int min_needed = InpCorrPeriod + 10;
+   int bench_req  = MathMax(InpCorrPeriod * 6 + 100, 600);
 
-   if(!CDataSync::EnsureHTFDataReady(InpBenchmarkSym, tf, min_needed))
+   if(!CDataSync::EnsureHTFDataReady(InpBenchmarkSym, g_calc_timeframe, min_needed))
       return false;
 
-   int avail = iBars(InpBenchmarkSym, tf);
+   int avail = iBars(InpBenchmarkSym, g_calc_timeframe);
    if(avail < min_needed)
       return false;
 
    int to_copy = MathMin(avail, bench_req);
-   out_cnt = CopyRates(InpBenchmarkSym, tf, 0, to_copy, bench_arr);
-   if(out_cnt < min_needed)
+   g_bench_count = CopyRates(InpBenchmarkSym, g_calc_timeframe, 0, to_copy, g_bench_rates);
+   if(g_bench_count < min_needed)
       return false;
 
-   ArraySetAsSeries(bench_arr, false);
+   ArraySetAsSeries(g_bench_rates, false);
    return true;
   }
 
 //+------------------------------------------------------------------+
-//| Compute Pearson Correlation for One Symbol on One Slot           |
+//| Compute Pearson Correlation for One Symbol Against Shared Bench  |
 //+------------------------------------------------------------------+
-double ComputeSymbolSlotCorrelation(const string symbol, const ENUM_TIMEFRAMES tf, const int period,
-                                    const MqlRates &bench_arr[], const int bench_cnt)
+double ComputeSymbolCorrelation(const string symbol)
   {
-   if(bench_cnt < period + 5)
+   if(g_bench_count < InpCorrPeriod + 5)
       return EMPTY_VALUE;
 
-   int needed = period + 10;
-   if(!CDataSync::EnsureHTFDataReady(symbol, tf, needed))
+   int needed = InpCorrPeriod + 10;
+   if(!CDataSync::EnsureHTFDataReady(symbol, g_calc_timeframe, needed))
       return EMPTY_VALUE;
 
-   int sym_req = MathMax(period * 3 + 60, 250);
+   int sym_req = MathMax(InpCorrPeriod * 3 + 60, 250);
    MqlRates sym_rates[];
-   int sym_copied = CopyRates(symbol, tf, 0, sym_req, sym_rates);
+   int sym_copied = CopyRates(symbol, g_calc_timeframe, 0, sym_req, sym_rates);
    if(sym_copied < needed)
       return EMPTY_VALUE;
 
    ArraySetAsSeries(sym_rates, false);
 
    int eval_end = (InpEvalBar == CORR_DASH_BAR_LIVE) ? (sym_copied - 1) : (sym_copied - 2);
-   if(eval_end < period)
+   if(eval_end < InpCorrPeriod)
       return EMPTY_VALUE;
 
-   int tf_sec = PeriodSeconds(tf);
+   int tf_sec = PeriodSeconds(g_calc_timeframe);
    if(tf_sec < 1)
       tf_sec = 60;
    int max_gap_sec = (tf_sec >= 86400) ? 100000000 : (int)(tf_sec * 1.5);
@@ -210,7 +196,7 @@ double ComputeSymbolSlotCorrelation(const string symbol, const ENUM_TIMEFRAMES t
       ArraySetAsSeries(g_obs_y, false);
      }
 
-   datetime oldest_b          = bench_arr[0].time;
+   datetime oldest_b          = g_bench_rates[0].time;
    int      b_ptr             = 0;
    int      obs_count         = 0;
    bool     has_anchor        = false;
@@ -228,11 +214,11 @@ double ComputeSymbolSlotCorrelation(const string symbol, const ENUM_TIMEFRAMES t
       if(t < oldest_b)
          continue;
 
-      while(b_ptr + 1 < bench_cnt && bench_arr[b_ptr + 1].time <= t)
+      while(b_ptr + 1 < g_bench_count && g_bench_rates[b_ptr + 1].time <= t)
          b_ptr++;
 
-      datetime b_time  = bench_arr[b_ptr].time;
-      double   b_close = bench_arr[b_ptr].close;
+      datetime b_time  = g_bench_rates[b_ptr].time;
+      double   b_close = g_bench_rates[b_ptr].close;
       bool     bench_active = (t >= b_time && (t - b_time) < tf_sec);
 
       if(InpSyncMode != CORR_SYNC_TIME_HOLD && !bench_active)
@@ -276,11 +262,11 @@ double ComputeSymbolSlotCorrelation(const string symbol, const ENUM_TIMEFRAMES t
       last_active_sym   = target_c;
      }
 
-   if(obs_count < period)
+   if(obs_count < InpCorrPeriod)
       return EMPTY_VALUE;
 
-// 2. Exact 2-Pass Centered Pearson Correlation over Latest 'period' Observations
-   int start = obs_count - period;
+// 2. Exact 2-Pass Centered Pearson Correlation over Latest InpCorrPeriod Observations
+   int start = obs_count - InpCorrPeriod;
    double sx = 0.0, sy = 0.0;
    for(int j = start; j < obs_count; j++)
      {
@@ -288,7 +274,7 @@ double ComputeSymbolSlotCorrelation(const string symbol, const ENUM_TIMEFRAMES t
       sy += g_obs_y[j];
      }
 
-   double inv_n = 1.0 / (double)period;
+   double inv_n = 1.0 / (double)InpCorrPeriod;
    double mx    = sx * inv_n;
    double my    = sy * inv_n;
 
@@ -372,10 +358,9 @@ void UpsertCell(const string suffix, const string text,
   }
 
 //+------------------------------------------------------------------+
-//| Render Correlation Cell for a Row & Slot                         |
+//| Render Correlation Cell for a Row                                |
 //+------------------------------------------------------------------+
-void RenderCorrCell(const string symbol, const string slot_tag, const double val,
-                    const int x, const int y, const int w, const int h)
+void RenderCorrCell(const string symbol, const double val, const int x, const int y, const int w, const int h)
   {
    string text       = "Sync...";
    color  bg_color   = InpColorNeutralBG;
@@ -415,11 +400,11 @@ void RenderCorrCell(const string symbol, const string slot_tag, const double val
                  }
      }
 
-   UpsertCell(slot_tag + "_" + symbol, text, x, y, w, h, bg_color, text_color);
+   UpsertCell("Corr_" + symbol, text, x, y, w, h, bg_color, text_color);
   }
 
 //+------------------------------------------------------------------+
-//| Render Full Dual-Horizon Correlation Dashboard                   |
+//| Render Full Tabular Correlation Dashboard                        |
 //+------------------------------------------------------------------+
 void RenderDashboard(void)
   {
@@ -428,42 +413,30 @@ void RenderDashboard(void)
 
    g_updating = true;
 
-   int col_w_sym  = 115;
-   int col_w_corr = 115;
-   int row_h      = 22;
+   int col_w_sym   = 110;
+   int col_w_bench = 120;
+   int col_w_corr  = 105;
+   int row_h       = 22;
+
+   int x_sym   = InpTableX;
+   int x_bench = x_sym + col_w_sym + 2;
+   int x_corr  = x_bench + col_w_bench + 2;
 
 // 1. Table Header Row (Top-Left Growing Downwards)
-   int    header_y = InpTableY;
-   string tf1_str  = StringSubstr(EnumToString(g_tf1), 7);
-   string tf2_str  = StringSubstr(EnumToString(g_tf2), 7);
-   string bar_tag  = (InpEvalBar == CORR_DASH_BAR_CLOSED) ? " [C]" : "";
-   string inv_tag  = InpInvertBench ? " Inv" : "";
-   string sym_hdr  = StringFormat("vs %s%s%s", InpBenchmarkSym, inv_tag, bar_tag);
-   string s1_hdr   = StringFormat("%s (%s %d)", InpSlot1Label, tf1_str, InpSlot1Period);
-   string s2_hdr   = StringFormat("%s (%s %d)", InpSlot2Label, tf2_str, InpSlot2Period);
+   int    header_y  = InpTableY;
+   string tf_str    = StringSubstr(EnumToString(g_calc_timeframe), 7);
+   string bar_tag   = (InpEvalBar == CORR_DASH_BAR_CLOSED) ? " [C]" : "";
+   string sync_str  = (InpSyncMode == CORR_SYNC_ACTIVE_OVERLAP) ? "Overlap" :
+                      ((InpSyncMode == CORR_SYNC_COMMON_BRIDGE) ? "Bridge" : "Hold");
+   string data_str  = (InpDataMode == CA_CORR_LOG_RETURNS) ? "Ret" : "Price";
+   string bench_lbl = InpBenchmarkSym + (InpInvertBench ? " (Inv)" : "");
 
-   UpsertCell("H_Sym", sym_hdr, InpTableX, header_y, col_w_sym, row_h, InpHeaderBG, InpHeaderText);
-   UpsertCell("H_S1",  s1_hdr,  InpTableX + col_w_sym + 2, header_y, col_w_corr, row_h, InpHeaderBG, InpHeaderText);
-   if(InpShowSlot2)
-      UpsertCell("H_S2", s2_hdr, InpTableX + col_w_sym + col_w_corr + 4, header_y, col_w_corr, row_h, InpHeaderBG, InpHeaderText);
+   UpsertCell("H_Sym",   "Symbol (" + tf_str + ")" + bar_tag, x_sym, header_y, col_w_sym, row_h, InpHeaderBG, InpHeaderText);
+   UpsertCell("H_Bench", "Bench (" + sync_str + ")", x_bench, header_y, col_w_bench, row_h, InpHeaderBG, InpHeaderText);
+   UpsertCell("H_Corr",  StringFormat("Corr (%d %s)", InpCorrPeriod, data_str), x_corr, header_y, col_w_corr, row_h, InpHeaderBG, InpHeaderText);
 
-// 2. Fetch Shared Benchmark History Once per Slot
-   bool s1_ready = PrepareSlotBenchmark(g_tf1, InpSlot1Period, g_bench_s1, g_bench_s1_cnt);
-
-   bool s2_ready = false;
-   bool reuse_s1 = false;
-   if(InpShowSlot2)
-     {
-      if(g_tf2 == g_tf1 && InpSlot2Period <= InpSlot1Period && s1_ready)
-        {
-         s2_ready = true;
-         reuse_s1 = true;
-        }
-      else
-        {
-         s2_ready = PrepareSlotBenchmark(g_tf2, InpSlot2Period, g_bench_s2, g_bench_s2_cnt);
-        }
-     }
+// 2. Fetch Shared Benchmark History Once for All Rows
+   bool bench_ready = PrepareBenchmarkHistory();
 
 // 3. Render Each Asset Row
    for(int r = 0; r < g_symbols_total; r++)
@@ -476,23 +449,11 @@ void RenderDashboard(void)
       color s_tx      = is_active ? InpActiveSymText : InpSymText;
 
       // Clickable Symbol Switcher Button (Prefix *_SymBtn_* per §15.5)
-      UpsertCell("_SymBtn_" + sym, sym, InpTableX, row_y, col_w_sym, row_h, s_bg, s_tx);
+      UpsertCell("_SymBtn_" + sym, sym, x_sym, row_y, col_w_sym, row_h, s_bg, s_tx);
+      UpsertCell("Bench_" + sym, bench_lbl, x_bench, row_y, col_w_bench, row_h, InpSymBG, InpSymText);
 
-      double val_s1 = s1_ready ? ComputeSymbolSlotCorrelation(sym, g_tf1, InpSlot1Period, g_bench_s1, g_bench_s1_cnt) : EMPTY_VALUE;
-      RenderCorrCell(sym, "S1", val_s1, InpTableX + col_w_sym + 2, row_y, col_w_corr, row_h);
-
-      if(InpShowSlot2)
-        {
-         double val_s2 = EMPTY_VALUE;
-         if(s2_ready)
-           {
-            if(reuse_s1)
-               val_s2 = ComputeSymbolSlotCorrelation(sym, g_tf1, InpSlot2Period, g_bench_s1, g_bench_s1_cnt);
-            else
-               val_s2 = ComputeSymbolSlotCorrelation(sym, g_tf2, InpSlot2Period, g_bench_s2, g_bench_s2_cnt);
-           }
-         RenderCorrCell(sym, "S2", val_s2, InpTableX + col_w_sym + col_w_corr + 4, row_y, col_w_corr, row_h);
-        }
+      double corr_val = bench_ready ? ComputeSymbolCorrelation(sym) : EMPTY_VALUE;
+      RenderCorrCell(sym, corr_val, x_corr, row_y, col_w_corr, row_h);
      }
 
    ChartRedraw(0);
@@ -506,15 +467,15 @@ int OnInit()
   {
    g_updating       = false;
    g_last_render_ms = 0;
-   g_bench_s1_cnt   = 0;
-   g_bench_s2_cnt   = 0;
+   g_bench_count    = 0;
 
 // 1. Timeframe Resolution
-   g_tf1 = (InpSlot1TF == PERIOD_CURRENT) ? (ENUM_TIMEFRAMES)Period() : InpSlot1TF;
-   g_tf2 = (InpSlot2TF == PERIOD_CURRENT) ? (ENUM_TIMEFRAMES)Period() : InpSlot2TF;
+   g_calc_timeframe = InpTimeframe;
+   if(g_calc_timeframe == PERIOD_CURRENT)
+      g_calc_timeframe = (ENUM_TIMEFRAMES)Period();
 
 // 2. Validate Core Inputs & Benchmark Existence
-   if(InpMaxSymbols < 1 || InpSlot1Period < 3 || InpSlot2Period < 3 ||
+   if(InpMaxSymbols < 1 || InpCorrPeriod < 3 ||
       InpWeakLevel < 0.0 || InpStrongLevel < 0.10 || InpStrongLevel > 1.0 || InpWeakLevel > InpStrongLevel)
      {
       Print("Critical Error: Invalid dashboard period, max symbols, or correlation threshold parameters.");
@@ -529,8 +490,9 @@ int OnInit()
    SymbolSelect(InpBenchmarkSym, true);
 
 // 3. Deterministic Multi-Instance Object Namespace
-   g_prefix = StringFormat("CDW_%I64d_%s_%d_",
+   g_prefix = StringFormat("CDW_%I64d_%s_%s_%d_",
                            ChartID(),
+                           EnumToString(g_calc_timeframe),
                            InpBenchmarkSym,
                            InpInstanceID);
 
@@ -544,7 +506,7 @@ int OnInit()
       return INIT_PARAMETERS_INCORRECT;
      }
 
-   IndicatorSetString(INDICATOR_SHORTNAME, StringFormat("Correlation Dashboard (vs %s)", InpBenchmarkSym));
+   IndicatorSetString(INDICATOR_SHORTNAME, StringFormat("Correlation Dashboard (%s vs %s)", EnumToString(g_calc_timeframe), InpBenchmarkSym));
 
    RenderDashboard();
    EventSetTimer(MathMax(1, InpRefreshSeconds));
