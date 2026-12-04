@@ -3,15 +3,15 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "1.00" // Enterprise Edition: Universal & FX Pearson Correlation, Chan O(1) & MTF Fast-Path
-#property description "Universal Rolling Pearson Correlation Coefficient (-1.0 to +1.0)."
-#property description "Supports Equal-Weighted G8 USD Index or Any Custom Symbol, Log-Returns/Prices & MTF Fast-Path."
+#property version     "2.00" // Universal Cross-Asset Edition: Overlap/Bridge/Hold Sync, Chan O(1) & MTF Fast-Path
+#property description "Universal Cross-Asset Rolling Pearson Correlation against Benchmark (US500, USTEC, VIX, BTC, etc.)."
+#property description "Handles asynchronous trading sessions via Active-Overlap & Common-Bridge Sync + MTF Fast-Path."
 
 #property indicator_separate_window
 #property indicator_buffers 2
 #property indicator_plots   1
 
-//--- Plot 0: Rolling Correlation (5-Zone Colored Line) ---
+//--- Plot 0: Rolling Cross-Asset Correlation (5-Zone Colored Line) ---
 #property indicator_label1  "Correlation"
 #property indicator_type1   DRAW_COLOR_LINE
 #property indicator_color1  clrDarkGray, clrMediumSeaGreen, clrDodgerBlue, clrCoral, clrCrimson
@@ -24,48 +24,34 @@
 
 //--- Input Parameters ---
 input group "=== Timeframe & History Settings ==="
-input ENUM_TIMEFRAMES       InpTimeframe      = PERIOD_CURRENT;        // Calculation Timeframe (Current or HTF)
-input int                   InpMaxBars        = 3000;                  // Maximum Calculation Bars
+input ENUM_TIMEFRAMES         InpTimeframe      = PERIOD_CURRENT;           // Calculation Timeframe (Current or HTF)
+input int                     InpMaxBars        = 3000;                     // Maximum Calculation Bars
 
-input group "=== Correlation Core Settings ==="
-input int                   InpCorrPeriod     = 20;                    // Rolling Correlation Window (Min: 3)
-input ENUM_CORR_REF_MODE    InpRefMode        = CORR_REF_EW_USD;       // Reference Benchmark (EW USD Index / Custom Symbol)
-input string                InpRefSymbol      = "BTCUSD";              // Custom Reference Symbol (If Custom Selected)
-input ENUM_CORR_DATA_MODE   InpDataMode       = CORR_DATA_LOG_RETURNS; // Series Mode (Log-Returns vs Raw Prices)
-input ENUM_CORR_ORIENT_MODE InpOrientMode     = CORR_ORIENT_ALIGNED;   // FX Orientation (Auto-Aligned vs Raw Chart)
-
-//+------------------------------------------------------------------+
-//|                                                                  |
-//+------------------------------------------------------------------+
-input group "=== Forex Basket Symbols (When EW USD Index Active) ==="
-input string                InpSymbolPrefix   = "";                    // Broker Symbol Prefix (e.g. "FX:")
-input string                InpSymbolSuffix   = "";                    // Broker Symbol Suffix (e.g. ".m", ".raw")
-input string                InpSymEURUSD      = "EURUSD";              // EUR/USD Base Name
-input string                InpSymGBPUSD      = "GBPUSD";              // GBP/USD Base Name
-input string                InpSymAUDUSD      = "AUDUSD";              // AUD/USD Base Name
-input string                InpSymNZDUSD      = "NZDUSD";              // NZD/USD Base Name
-input string                InpSymUSDJPY      = "USDJPY";              // USD/JPY Base Name
-input string                InpSymUSDCHF      = "USDCHF";              // USD/CHF Base Name
-input string                InpSymUSDCAD      = "USDCAD";              // USD/CAD Base Name
+input group "=== Cross-Asset Correlation Core Settings ==="
+input string                  InpBenchmarkSym   = "US500";                  // Benchmark Symbol (e.g., US500, USTEC, VIX, BTCUSD)
+input int                     InpCorrPeriod     = 20;                       // Rolling Observation Window (Min: 3)
+input ENUM_CORR_SYNC_MODE     InpSyncMode       = CORR_SYNC_ACTIVE_OVERLAP; // Session Sync Mode (Overlap / Bridge / Hold)
+input ENUM_CA_CORR_DATA_MODE  InpDataMode       = CA_CORR_LOG_RETURNS;      // Series Mode (Log-Returns vs Raw Prices)
+input bool                    InpInvertBench    = false;                    // Invert Benchmark Sign (e.g., for VIX)
 
 input group "=== Visual Settings - Correlation Curve ==="
-input bool                  InpFixScale       = true;                  // Lock Window Scale to [-1.05 .. +1.05]
-input ENUM_CORR_COLOR_MODE  InpColorMode      = CORR_COLOR_REGIME;     // Color Logic (5-Zone / Sign / Single)
-input double                InpStrongLevel    = 0.70;                  // Strong Correlation Threshold (0.10 .. 1.00)
-input double                InpWeakLevel      = 0.30;                  // Uncorrelated Dead-Zone Threshold (0.00 .. Strong)
-input ENUM_LINE_STYLE       InpLineStyle      = STYLE_SOLID;           // Line Style
-input int                   InpLineWidth      = 2;                     // Line Width
-input color                 InpColorSingle    = clrDodgerBlue;         // Single-Color Mode Color
-input color                 InpColorNeutral   = clrDarkGray;           // Zone Color: Uncorrelated (-Weak .. +Weak)
-input color                 InpColorPosNorm   = clrMediumSeaGreen;     // Zone Color: Positive Moderate
-input color                 InpColorPosStrong = clrDodgerBlue;         // Zone Color: Positive Strong (>= +Strong)
-input color                 InpColorNegNorm   = clrCoral;              // Zone Color: Negative Moderate
-input color                 InpColorNegStrong = clrCrimson;            // Zone Color: Negative Strong (<= -Strong)
+input bool                    InpFixScale       = true;                     // Lock Window Scale to [-1.05 .. +1.05]
+input ENUM_CA_CORR_COLOR_MODE InpColorMode      = CA_CORR_COLOR_REGIME;     // Color Logic (5-Zone / Sign / Single)
+input double                  InpStrongLevel    = 0.70;                     // Strong Correlation Threshold (0.10 .. 1.00)
+input double                  InpWeakLevel      = 0.30;                     // Uncorrelated Dead-Zone Threshold (0.00 .. Strong)
+input ENUM_LINE_STYLE         InpLineStyle      = STYLE_SOLID;              // Line Style
+input int                     InpLineWidth      = 2;                        // Line Width
+input color                   InpColorSingle    = clrDodgerBlue;            // Single-Color Mode Color
+input color                   InpColorNeutral   = clrDarkGray;              // Zone Color: Uncorrelated (-Weak .. +Weak)
+input color                   InpColorPosNorm   = clrMediumSeaGreen;        // Zone Color: Positive Moderate
+input color                   InpColorPosStrong = clrDodgerBlue;            // Zone Color: Positive Strong (>= +Strong)
+input color                   InpColorNegNorm   = clrCoral;                 // Zone Color: Negative Moderate
+input color                   InpColorNegStrong = clrCrimson;               // Zone Color: Negative Strong (<= -Strong)
 
 input group "=== Reference Level Lines ==="
-input bool                  InpShowRefLevels  = true;                  // Display +Strong, 0.0, -Strong Level Lines
-input color                 InpLevelColor     = clrDarkGray;           // Reference Levels Color
-input ENUM_LINE_STYLE       InpLevelStyle     = STYLE_DOT;             // Reference Levels Style
+input bool                    InpShowRefLevels  = true;                     // Display +Strong, 0.0, -Strong Level Lines
+input color                   InpLevelColor     = clrDarkGray;              // Reference Levels Color
+input ENUM_LINE_STYLE         InpLevelStyle     = STYLE_DOT;                // Reference Levels Style
 
 //--- Indicator Output Buffers ---
 double BufferCorr[];
@@ -87,26 +73,16 @@ int             g_htf_count     = 0;
 datetime        g_last_htf_time = 0;
 
 //+------------------------------------------------------------------+
-//| Helper: Check Data Readiness for Reference & Target Symbol       |
+//| Helper: Check Data Readiness for Benchmark & Target Symbol       |
 //+------------------------------------------------------------------+
 bool EnsureAllDataReady(const ENUM_TIMEFRAMES tf, const int required_bars)
   {
    if(g_is_mtf_mode && !CDataSync::EnsureHTFDataReady(_Symbol, tf, required_bars))
       return false;
 
-   if(InpRefMode == CORR_REF_EW_USD)
-     {
-      for(int s = 0; s < USD_BASKET_SIZE; s++)
-        {
-         if(!CDataSync::EnsureHTFDataReady(g_calculator.GetBasketSymbol(s), tf, required_bars))
-            return false;
-        }
-     }
-   else
-     {
-      if(!CDataSync::EnsureHTFDataReady(InpRefSymbol, tf, required_bars))
-         return false;
-     }
+   if(!CDataSync::EnsureHTFDataReady(InpBenchmarkSym, tf, required_bars))
+      return false;
+
    return true;
   }
 
@@ -155,7 +131,7 @@ int OnInit()
    PlotIndexSetInteger(0, PLOT_LINE_WIDTH, InpLineWidth);
    PlotIndexSetInteger(0, PLOT_COLOR_INDEXES, 5);
 
-   PlotIndexSetInteger(0, PLOT_LINE_COLOR, 0, (InpColorMode == CORR_COLOR_SINGLE) ? InpColorSingle : InpColorNeutral);
+   PlotIndexSetInteger(0, PLOT_LINE_COLOR, 0, (InpColorMode == CA_CORR_COLOR_SINGLE) ? InpColorSingle : InpColorNeutral);
    PlotIndexSetInteger(0, PLOT_LINE_COLOR, 1, InpColorPosNorm);
    PlotIndexSetInteger(0, PLOT_LINE_COLOR, 2, InpColorPosStrong);
    PlotIndexSetInteger(0, PLOT_LINE_COLOR, 3, InpColorNegNorm);
@@ -193,29 +169,22 @@ int OnInit()
       IndicatorSetInteger(INDICATOR_LEVELS, 0);
      }
 
-// 6. Initialize Core Correlation Calculator
-   string s0 = InpSymbolPrefix + InpSymEURUSD + InpSymbolSuffix;
-   string s1 = InpSymbolPrefix + InpSymGBPUSD + InpSymbolSuffix;
-   string s2 = InpSymbolPrefix + InpSymAUDUSD + InpSymbolSuffix;
-   string s3 = InpSymbolPrefix + InpSymNZDUSD + InpSymbolSuffix;
-   string s4 = InpSymbolPrefix + InpSymUSDJPY + InpSymbolSuffix;
-   string s5 = InpSymbolPrefix + InpSymUSDCHF + InpSymbolSuffix;
-   string s6 = InpSymbolPrefix + InpSymUSDCAD + InpSymbolSuffix;
-
-   if(!g_calculator.Init(_Symbol, InpRefMode, InpRefSymbol,
-                         s0, s1, s2, s3, s4, s5, s6,
-                         InpCorrPeriod, InpDataMode, InpOrientMode, InpColorMode,
-                         InpStrongLevel, InpWeakLevel, InpMaxBars))
+// 6. Initialize Universal Cross-Asset Correlation Engine
+   if(!g_calculator.Init(_Symbol, InpBenchmarkSym, InpCorrPeriod, InpSyncMode, InpDataMode,
+                         InpInvertBench, InpColorMode, InpStrongLevel, InpWeakLevel, InpMaxBars))
      {
-      Print("Critical Error: Failed to initialize Correlation Calculator.");
+      Print("Critical Error: Failed to initialize Universal Correlation Calculator.");
       return INIT_PARAMETERS_INCORRECT;
      }
 
-   string ref_str  = (InpRefMode == CORR_REF_EW_USD) ? "EW-USD" : InpRefSymbol;
-   string data_str = (InpDataMode == CORR_DATA_LOG_RETURNS) ? "Ret" : "Price";
+   string sync_str = (InpSyncMode == CORR_SYNC_ACTIVE_OVERLAP) ? "Overlap" :
+                     ((InpSyncMode == CORR_SYNC_COMMON_BRIDGE) ? "Bridge" : "Hold");
+   string data_str = (InpDataMode == CA_CORR_LOG_RETURNS) ? "Ret" : "Price";
+   string inv_str  = InpInvertBench ? " Inv" : "";
    string tf_str   = g_is_mtf_mode ? (" [" + EnumToString(g_calc_timeframe) + "]") : "";
 
-   string short_name = StringFormat("Corr(%d | vs %s | %s)%s", InpCorrPeriod, ref_str, data_str, tf_str);
+   string short_name = StringFormat("Corr(%d | vs %s%s | %s %s)%s",
+                                    InpCorrPeriod, InpBenchmarkSym, inv_str, sync_str, data_str, tf_str);
    IndicatorSetString(INDICATOR_SHORTNAME, short_name);
    PlotIndexSetString(0, PLOT_LABEL, "Correlation");
 
