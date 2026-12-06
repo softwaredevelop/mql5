@@ -3,12 +3,12 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "1.00" // Enterprise Port from Pine Script v6: Gradient Levels, Percentile Zones & EA Buffers
-#property description "Previous Highs & Lows Multi-Horizon Overlay (Hour / Day / Week / Month / Year)."
-#property description "Features Gradient Levels, Position Filtering, Percentile Liquidity Areas & EA Buffers."
+#property version     "1.10" // Added H4 Frequency, Optional Midpoint (50%) Lines & 0-Index Support
+#property description "Previous Highs, Lows & Midpoints Multi-Horizon Overlay (H1 / H4 / D1 / W1 / MN1 / Year)."
+#property description "Features 0-Index Current Period Support, Gradient Levels, Percentile Zones & EA Buffers."
 
 #property indicator_chart_window
-#property indicator_buffers 4
+#property indicator_buffers 5
 #property indicator_plots   0
 
 //--- Included Engine & Core Sync Tools ---
@@ -17,11 +17,20 @@
 
 //--- Input Parameters ---
 input group "=== Previous Highs & Lows Core Settings ==="
-input int                InpShowLast        = 4;               // Show Last N Closed Periods (+ Current = 0)
-input ENUM_PHL_FREQUENCY InpFrequency       = PHL_FREQ_DAY;    // Period Frequency (Hour / Day / Week / Month / Year)
+input int                InpShowLast        = 4;               // Show Last N Closed Periods (0 = Current Only)
+input ENUM_PHL_FREQUENCY InpFrequency       = PHL_FREQ_DAY;    // Period Frequency (H1 / H4 / D1 / W1 / MN1 / Year)
 input double             InpAreasWidth      = 20.0;            // Percentile Areas Width (0.0 .. 100.0)
 input bool               InpFilterByPos     = false;           // Filter Based On Price Position
 input int                InpInstanceID      = 1;               // Unique Indicator Instance ID
+
+//+------------------------------------------------------------------+
+//|                                                                  |
+//+------------------------------------------------------------------+
+input group "=== Midpoint (50%) Equilibrium Lines ==="
+input bool               InpShowMidLines    = true;            // Display High-Low Midpoint (50%) Lines
+input int                InpMidShowLast     = 2;               // Midpoints Depth (0 = Current Only, 1 = +Prev, ...)
+input color              InpMidColor        = clrDodgerBlue;   // Midpoint Lines Color
+input ENUM_LINE_STYLE    InpMidStyle        = STYLE_DOT;       // Previous Midpoints Line Style (0 = Dashed)
 
 input group "=== Style & Visuals ==="
 input bool               InpShowPrevHighs   = true;            // Display Previous Highs
@@ -43,15 +52,17 @@ double BufferPrev1High[];
 double BufferPrev1Low[];
 double BufferTopZoneP[];
 double BufferBtmZoneP[];
+double BufferPrev1Mid[];
 
 //--- Static Global Engine Instance & State ---
 CPreviousHighsLowsCalculator g_calculator;
 SPHLLevel                    g_levels[];
-int                          g_levels_count     = 0;
-int                          g_last_drawn_count = 0;
-string                       g_prefix           = "";
-bool                         g_data_synced      = false;
-ulong                        g_last_render_ms   = 0;
+int                          g_levels_count   = 0;
+int                          g_last_hl_count  = 0;
+int                          g_last_mid_count = 0;
+string                       g_prefix         = "";
+bool                         g_data_synced    = false;
+ulong                        g_last_render_ms = 0;
 
 //+------------------------------------------------------------------+
 //| Blend Foreground Color Toward Background (Gradient / Area Fill)  |
@@ -175,7 +186,7 @@ void RemoveOwnedObject(const string suffix)
   }
 
 //+------------------------------------------------------------------+
-//| Render Levels, Labels, Dividers & Percentile Boxes               |
+//| Render Levels, Midpoints, Labels, Dividers & Percentile Boxes    |
 //+------------------------------------------------------------------+
 void RenderChartVisuals(const datetime last_bar_time, const double cur_close,
                         const double top_max, const double top_pct,
@@ -191,9 +202,12 @@ void RenderChartVisuals(const datetime last_bar_time, const double cur_close,
 
    datetime lbl_time  = last_bar_time + (datetime)(tf_sec * MathMax(0, InpLabelOffsetBars));
    double   max_fade  = MathMax(0.0, MathMin(100.0, InpMinTransp)) * 0.01;
-   double   denom_idx = (double)MathMax(1, InpShowLast);
 
-   for(int i = 0; i < g_levels_count; i++)
+// 1. Render Highs, Lows & Vertical Dividers over [0 .. InpShowLast]
+   int    hl_count    = MathMin(g_levels_count, InpShowLast + 1);
+   double denom_hl    = (double)MathMax(1, InpShowLast);
+
+   for(int i = 0; i < hl_count; i++)
      {
       datetime t_lvl   = g_levels[i].time;
       double   h_val   = g_levels[i].high;
@@ -202,9 +216,8 @@ void RenderChartVisuals(const datetime last_bar_time, const double cur_close,
       string   tip_str = TimeToString(t_lvl, TIME_DATE | TIME_MINUTES);
 
       ENUM_LINE_STYLE l_style = (i == 0) ? STYLE_DASH : STYLE_SOLID;
-      double fade_ratio       = ((double)i / denom_idx) * max_fade;
+      double fade_ratio       = ((double)i / denom_hl) * max_fade;
 
-      // 1. Previous Highs
       bool draw_h = InpShowPrevHighs && (!InpFilterByPos || cur_close <= h_val);
       if(draw_h)
         {
@@ -218,7 +231,6 @@ void RenderChartVisuals(const datetime last_bar_time, const double cur_close,
          RemoveOwnedObject("HT_" + idx_str);
         }
 
-      // 2. Previous Lows
       bool draw_l = InpShowPrevLows && (!InpFilterByPos || cur_close >= l_val);
       if(draw_l)
         {
@@ -232,15 +244,13 @@ void RenderChartVisuals(const datetime last_bar_time, const double cur_close,
          RemoveOwnedObject("LT_" + idx_str);
         }
 
-      // 3. Vertical Period Dividers
       if(InpShowVLines)
          UpsertVLine("VL_" + idx_str, t_lvl, InpVLineColor, l_style);
       else
          RemoveOwnedObject("VL_" + idx_str);
      }
 
-// Clean up any stale indices if count shrunk
-   for(int i = g_levels_count; i < g_last_drawn_count; i++)
+   for(int i = hl_count; i < g_last_hl_count; i++)
      {
       string idx_str = IntegerToString(i);
       RemoveOwnedObject("HL_" + idx_str);
@@ -249,12 +259,39 @@ void RenderChartVisuals(const datetime last_bar_time, const double cur_close,
       RemoveOwnedObject("LT_" + idx_str);
       RemoveOwnedObject("VL_" + idx_str);
      }
-   g_last_drawn_count = g_levels_count;
+   g_last_hl_count = hl_count;
 
-// 4. Percentile Liquidity Areas
-   if(InpShowAreas && top_max != EMPTY_VALUE && btm_min != EMPTY_VALUE)
+// 2. Render Independent 50% Midpoint Lines over [0 .. InpMidShowLast]
+   int mid_count = InpShowMidLines ? MathMin(g_levels_count, InpMidShowLast + 1) : 0;
+   double denom_mid = (double)MathMax(1, InpMidShowLast);
+
+   for(int i = 0; i < mid_count; i++)
      {
-      datetime oldest_t = g_levels[g_levels_count - 1].time;
+      datetime t_lvl   = g_levels[i].time;
+      double   m_val   = g_levels[i].mid;
+      string   idx_str = IntegerToString(i);
+      string   tip_str = "50% Mid (" + TimeToString(t_lvl, TIME_DATE | TIME_MINUTES) + ")";
+
+      ENUM_LINE_STYLE m_style = (i == 0) ? STYLE_DASH : InpMidStyle;
+      double fade_ratio       = ((double)i / denom_mid) * max_fade;
+      color  c_m              = BlendColor(InpMidColor, chart_bg, fade_ratio);
+
+      UpsertHLine("ML_" + idx_str, t_lvl, last_bar_time, m_val, c_m, m_style, tip_str);
+      UpsertLabel("MT_" + idx_str, lbl_time, m_val, "M" + idx_str, InpMidColor, tip_str);
+     }
+
+   for(int i = mid_count; i < g_last_mid_count; i++)
+     {
+      string idx_str = IntegerToString(i);
+      RemoveOwnedObject("ML_" + idx_str);
+      RemoveOwnedObject("MT_" + idx_str);
+     }
+   g_last_mid_count = mid_count;
+
+// 3. Render Percentile Liquidity Areas (Requires at least 2 periods)
+   if(InpShowAreas && hl_count >= 2 && top_max != EMPTY_VALUE && btm_min != EMPTY_VALUE)
+     {
+      datetime oldest_t = g_levels[hl_count - 1].time;
       double   area_a   = MathMax(0.0, MathMin(100.0, InpAreaTransp)) * 0.01;
 
       color top_fill = BlendColor(InpTopAreaColor, chart_bg, area_a);
@@ -277,17 +314,19 @@ void RenderChartVisuals(const datetime last_bar_time, const double cur_close,
 //+------------------------------------------------------------------+
 int OnInit()
   {
-   g_levels_count     = 0;
-   g_last_drawn_count = 0;
-   g_data_synced      = false;
-   g_last_render_ms   = 0;
+   g_levels_count   = 0;
+   g_last_hl_count  = 0;
+   g_last_mid_count = 0;
+   g_data_synced    = false;
+   g_last_render_ms = 0;
 
-// 1. Validate Core Inputs
-   if(InpShowLast < 1 || InpAreasWidth < 0.0 || InpAreasWidth > 100.0 ||
+// 1. Validate Core Inputs (0 allowed for Current Period Only)
+   if(InpShowLast < 0 || InpMidShowLast < 0 ||
+      InpAreasWidth < 0.0 || InpAreasWidth > 100.0 ||
       InpMinTransp < 0.0 || InpMinTransp > 100.0 ||
       InpAreaTransp < 0.0 || InpAreaTransp > 100.0)
      {
-      Print("Critical Error: Invalid ShowLast, AreasWidth, or Transparency settings.");
+      Print("Critical Error: Invalid ShowLast, MidShowLast, AreasWidth, or Transparency settings.");
       return INIT_PARAMETERS_INCORRECT;
      }
 
@@ -296,14 +335,17 @@ int OnInit()
    SetIndexBuffer(1, BufferPrev1Low,  INDICATOR_CALCULATIONS);
    SetIndexBuffer(2, BufferTopZoneP,  INDICATOR_CALCULATIONS);
    SetIndexBuffer(3, BufferBtmZoneP,  INDICATOR_CALCULATIONS);
+   SetIndexBuffer(4, BufferPrev1Mid,  INDICATOR_CALCULATIONS);
 
    ArraySetAsSeries(BufferPrev1High, false);
    ArraySetAsSeries(BufferPrev1Low,  false);
    ArraySetAsSeries(BufferTopZoneP,  false);
    ArraySetAsSeries(BufferBtmZoneP,  false);
+   ArraySetAsSeries(BufferPrev1Mid,  false);
 
 // 3. Initialize Core Calculator & Deterministic Object Namespace
-   if(!g_calculator.Init(InpShowLast, InpFrequency, InpAreasWidth))
+   int active_mid_depth = InpShowMidLines ? InpMidShowLast : 0;
+   if(!g_calculator.Init(InpShowLast, active_mid_depth, InpFrequency, InpAreasWidth))
       return INIT_FAILED;
 
    g_prefix = StringFormat("PHL_%I64d_%s_%d_%d_",
@@ -314,10 +356,11 @@ int OnInit()
 
    ObjectsDeleteAll(0, g_prefix);
 
-   string freq_str = (InpFrequency == PHL_FREQ_HOUR)  ? "Hour" :
-                     ((InpFrequency == PHL_FREQ_DAY)  ? "Day"  :
-                      ((InpFrequency == PHL_FREQ_WEEK) ? "Week" :
-                       ((InpFrequency == PHL_FREQ_MONTH)? "Month": "Year")));
+   string freq_str = (InpFrequency == PHL_FREQ_HOUR)  ? "H1"   :
+                     ((InpFrequency == PHL_FREQ_H4)   ? "H4"   :
+                      ((InpFrequency == PHL_FREQ_DAY)  ? "D1"   :
+                       ((InpFrequency == PHL_FREQ_WEEK) ? "W1"   :
+                        ((InpFrequency == PHL_FREQ_MONTH)? "MN1"  : "Year"))));
 
    IndicatorSetString(INDICATOR_SHORTNAME, StringFormat("Prev Highs & Lows (%s, %d)", freq_str, InpShowLast));
    IndicatorSetInteger(INDICATOR_DIGITS, _Digits);
@@ -382,6 +425,7 @@ int OnCalculate(const int rates_total,
          BufferPrev1Low[i]  = EMPTY_VALUE;
          BufferTopZoneP[i]  = EMPTY_VALUE;
          BufferBtmZoneP[i]  = EMPTY_VALUE;
+         BufferPrev1Mid[i]  = EMPTY_VALUE;
         }
      }
 
@@ -389,6 +433,7 @@ int OnCalculate(const int rates_total,
    BufferPrev1Low[last_idx]  = (g_levels_count > 1) ? g_levels[1].low  : g_levels[0].low;
    BufferTopZoneP[last_idx]  = top_pct;
    BufferBtmZoneP[last_idx]  = btm_pct;
+   BufferPrev1Mid[last_idx]  = (g_levels_count > 1) ? g_levels[1].mid  : g_levels[0].mid;
 
 // Throttle chart object updates to >= 250 ms (§11.6)
    ulong cur_ms = GetTickCount64();
