@@ -1,12 +1,13 @@
 //+------------------------------------------------------------------+
 //|                               Previous_Highs_Lows_Calculator.mqh |
-//|      Quantitative Engine for Multi-Horizon Highs, Lows &         |
-//|      Percentile Liquidity Zones (Hour / Day / Week / Month / Yr) |
-//|      VERSION 1.00: 2026 Enterprise Edition (Zero-Leak Stack DSP) |
+//|      Quantitative Engine for Multi-Horizon Highs, Lows,          |
+//|      Midpoints (50%) & Percentile Liquidity Zones                |
+//|      VERSION 1.10: Added H4 Frequency, 0-Index Current Period &  |
+//|                    Independent Midpoint Depth Support            |
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright "Copyright 2026, xxxxxxxx"
-#property version   "1.00"
+#property version   "1.10"
 
 #ifndef PREVIOUS_HIGHS_LOWS_CALCULATOR_MQH
 #define PREVIOUS_HIGHS_LOWS_CALCULATOR_MQH
@@ -19,6 +20,7 @@
 enum ENUM_PHL_FREQUENCY
   {
    PHL_FREQ_HOUR,     // Hourly Highs & Lows (H1)
+   PHL_FREQ_H4,       // 4-Hour Highs & Lows (H4)
    PHL_FREQ_DAY,      // Daily Highs & Lows (D1)
    PHL_FREQ_WEEK,     // Weekly Highs & Lows (W1)
    PHL_FREQ_MONTH,    // Monthly Highs & Lows (MN1)
@@ -26,12 +28,13 @@ enum ENUM_PHL_FREQUENCY
   };
 #endif
 
-//--- Single Period High/Low Coordinate Struct
+//--- Single Period High/Low/Mid Coordinate Struct
 struct SPHLLevel
   {
    datetime          time;
    double            high;
    double            low;
+   double            mid;
   };
 
 //+==================================================================+
@@ -41,6 +44,7 @@ class CPreviousHighsLowsCalculator
   {
 private:
    int                m_show_last;
+   int                m_mid_show_last;
    ENUM_PHL_FREQUENCY m_frequency;
    double             m_areas_width;
 
@@ -56,7 +60,8 @@ public:
                      CPreviousHighsLowsCalculator(void);
                     ~CPreviousHighsLowsCalculator(void) {}
 
-   bool               Init(const int show_last, const ENUM_PHL_FREQUENCY freq, const double areas_width);
+   bool               Init(const int show_last, const int mid_show_last,
+                           const ENUM_PHL_FREQUENCY freq, const double areas_width);
 
    ENUM_TIMEFRAMES    GetBaseTimeframe(void) const;
    int                GetRequiredSyncBars(void) const;
@@ -74,6 +79,7 @@ public:
 //| Constructor                                                      |
 //+------------------------------------------------------------------+
 CPreviousHighsLowsCalculator::CPreviousHighsLowsCalculator(void) : m_show_last(4),
+   m_mid_show_last(2),
    m_frequency(PHL_FREQ_DAY),
    m_areas_width(20.0)
   {
@@ -82,13 +88,15 @@ CPreviousHighsLowsCalculator::CPreviousHighsLowsCalculator(void) : m_show_last(4
   }
 
 //+------------------------------------------------------------------+
-//| Initialization                                                   |
+//| Initialization (Supports 0 for Current Period Only)              |
 //+------------------------------------------------------------------+
-bool CPreviousHighsLowsCalculator::Init(const int show_last, const ENUM_PHL_FREQUENCY freq, const double areas_width)
+bool CPreviousHighsLowsCalculator::Init(const int show_last, const int mid_show_last,
+                                        const ENUM_PHL_FREQUENCY freq, const double areas_width)
   {
-   m_show_last   = MathMax(1, show_last);
-   m_frequency   = freq;
-   m_areas_width = MathMax(0.0, MathMin(100.0, areas_width));
+   m_show_last     = MathMax(0, show_last);
+   m_mid_show_last = MathMax(0, mid_show_last);
+   m_frequency     = freq;
+   m_areas_width   = MathMax(0.0, MathMin(100.0, areas_width));
    return true;
   }
 
@@ -101,6 +109,8 @@ ENUM_TIMEFRAMES CPreviousHighsLowsCalculator::GetBaseTimeframe(void) const
      {
       case PHL_FREQ_HOUR:
          return PERIOD_H1;
+      case PHL_FREQ_H4:
+         return PERIOD_H4;
       case PHL_FREQ_DAY:
          return PERIOD_D1;
       case PHL_FREQ_WEEK:
@@ -117,10 +127,11 @@ ENUM_TIMEFRAMES CPreviousHighsLowsCalculator::GetBaseTimeframe(void) const
 //+------------------------------------------------------------------+
 int CPreviousHighsLowsCalculator::GetRequiredSyncBars(void) const
   {
+   int req_periods = MathMax(m_show_last, m_mid_show_last) + 1;
    if(m_frequency == PHL_FREQ_YEAR)
-      return MathMin(24, (m_show_last + 1) * 12);
+      return MathMin(24, req_periods * 12);
 
-   return m_show_last + 1;
+   return req_periods;
   }
 
 //+------------------------------------------------------------------+
@@ -150,7 +161,7 @@ double CPreviousHighsLowsCalculator::CalcPercentileSorted(const double &sorted_a
   }
 
 //+------------------------------------------------------------------+
-//| Aggregate Monthly Candles into Exact Yearly Highs & Lows         |
+//| Aggregate Monthly Candles into Exact Yearly Highs, Lows & Mids   |
 //+------------------------------------------------------------------+
 bool CPreviousHighsLowsCalculator::AggregateYearlyLevels(const string symbol, const int target_count,
       SPHLLevel &out_levels[], int &out_count)
@@ -172,12 +183,11 @@ bool CPreviousHighsLowsCalculator::AggregateYearlyLevels(const string symbol, co
       ArrayResize(out_levels, target_count);
 
    MqlDateTime dt;
-   int    cur_year   = -1;
-   double yr_high    = -DBL_MAX;
-   double yr_low     =  DBL_MAX;
+   int      cur_year = -1;
+   double   yr_high  = -DBL_MAX;
+   double   yr_low   =  DBL_MAX;
    datetime yr_start = 0;
 
-// Iterate backwards from newest month (0 = forming current year, 1.. = previous years)
    for(int k = copied - 1; k >= 0; k--)
      {
       TimeToStruct(mn_rates[k].time, dt);
@@ -203,6 +213,7 @@ bool CPreviousHighsLowsCalculator::AggregateYearlyLevels(const string symbol, co
             out_levels[out_count].time = yr_start;
             out_levels[out_count].high = yr_high;
             out_levels[out_count].low  = yr_low;
+            out_levels[out_count].mid  = (yr_high + yr_low) * 0.5;
             out_count++;
 
             if(out_count >= target_count)
@@ -220,6 +231,7 @@ bool CPreviousHighsLowsCalculator::AggregateYearlyLevels(const string symbol, co
       out_levels[out_count].time = yr_start;
       out_levels[out_count].high = yr_high;
       out_levels[out_count].low  = yr_low;
+      out_levels[out_count].mid  = (yr_high + yr_low) * 0.5;
       out_count++;
      }
 
@@ -243,7 +255,7 @@ bool CPreviousHighsLowsCalculator::CalculateLevels(const string symbol,
    out_btm_pct = EMPTY_VALUE;
    out_btm_min = EMPTY_VALUE;
 
-   int target_count = m_show_last + 1; // index 0 = current period, 1..showLast = previous periods
+   int target_count = MathMax(m_show_last, m_mid_show_last) + 1;
 
    if(m_frequency == PHL_FREQ_YEAR)
      {
@@ -254,7 +266,7 @@ bool CPreviousHighsLowsCalculator::CalculateLevels(const string symbol,
      {
       ENUM_TIMEFRAMES tf = GetBaseTimeframe();
       int avail = iBars(symbol, tf);
-      if(avail < 2)
+      if(avail < 1)
          return false;
 
       int to_copy = MathMin(avail, target_count);
@@ -267,13 +279,13 @@ bool CPreviousHighsLowsCalculator::CalculateLevels(const string symbol,
       if(ArraySize(out_levels) < copied)
          ArrayResize(out_levels, copied);
 
-      // Map chronologically descending into out_levels[0 = newest .. copied-1 = oldest]
       for(int idx = 0; idx < copied; idx++)
         {
          int src = copied - 1 - idx;
          out_levels[idx].time = rates[src].time;
          out_levels[idx].high = rates[src].high;
          out_levels[idx].low  = rates[src].low;
+         out_levels[idx].mid  = (rates[src].high + rates[src].low) * 0.5;
         }
       out_count = copied;
      }
@@ -281,16 +293,17 @@ bool CPreviousHighsLowsCalculator::CalculateLevels(const string symbol,
    if(out_count <= 0)
       return false;
 
-// Compute Percentile Liquidity Zone Boundaries (Pine: percentile_linear_interpolation)
-   if(ArraySize(m_sort_h) != out_count)
+// Compute Percentile Liquidity Zone Boundaries strictly across [0 .. m_show_last]
+   int hl_count = MathMin(out_count, m_show_last + 1);
+   if(ArraySize(m_sort_h) != hl_count)
      {
-      ArrayResize(m_sort_h, out_count, 64);
-      ArrayResize(m_sort_l, out_count, 64);
+      ArrayResize(m_sort_h, hl_count, 64);
+      ArrayResize(m_sort_l, hl_count, 64);
       ArraySetAsSeries(m_sort_h, false);
       ArraySetAsSeries(m_sort_l, false);
      }
 
-   for(int i = 0; i < out_count; i++)
+   for(int i = 0; i < hl_count; i++)
      {
       m_sort_h[i] = out_levels[i].high;
       m_sort_l[i] = out_levels[i].low;
@@ -299,9 +312,9 @@ bool CPreviousHighsLowsCalculator::CalculateLevels(const string symbol,
    ArraySort(m_sort_h);
    ArraySort(m_sort_l);
 
-   out_top_max = m_sort_h[out_count - 1];
-   out_top_pct = CalcPercentileSorted(m_sort_h, out_count, 100.0 - m_areas_width);
-   out_btm_pct = CalcPercentileSorted(m_sort_l, out_count, m_areas_width);
+   out_top_max = m_sort_h[hl_count - 1];
+   out_top_pct = CalcPercentileSorted(m_sort_h, hl_count, 100.0 - m_areas_width);
+   out_btm_pct = CalcPercentileSorted(m_sort_l, hl_count, m_areas_width);
    out_btm_min = m_sort_l[0];
 
    return true;
