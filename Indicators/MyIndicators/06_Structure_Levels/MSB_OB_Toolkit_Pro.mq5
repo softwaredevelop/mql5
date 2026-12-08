@@ -3,9 +3,9 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "1.10" // Added MTF Fast-Path, Dotted Contrasted POC Midlines, Label Spacing & Pixel Pad
+#property version     "1.20" // Added Synthetic Heikin Ashi / Price Source Selector, Symmetric MSB Label Spacing & +2 Bar Broken Label Offset
 #property description "Market Structure Break & Order Block Probability Toolkit (Non-Repainting & MTF Fast-Path)."
-#property description "Features Pivot MSB Detection, Quality-Scored OB/HPZ Zones, Dotted POC Lines & Data Window Analytics."
+#property description "Supports Standard & Synthetic HA Candles, Applied Prices, Dotted POC Lines & Data Window Analytics."
 
 #property indicator_chart_window
 #property indicator_buffers 4
@@ -30,33 +30,34 @@
 
 //--- Input Parameters ---
 input group "=== Timeframe Settings ==="
-input ENUM_TIMEFRAMES      InpTimeframe       = PERIOD_CURRENT;      // Calculation Timeframe (Current or HTF)
-input int                  InpMaxHTFBars      = 3000;                // Maximum HTF History Bars (MTF Mode)
+input ENUM_TIMEFRAMES           InpTimeframe       = PERIOD_CURRENT;      // Calculation Timeframe (Current or HTF)
+input int                       InpMaxHTFBars      = 3000;                // Maximum HTF History Bars (MTF Mode)
 
 input group "=== Market Structure ==="
-input int                  InpPivotLen        = 7;                   // Pivot Lookback (Left/Right)
-input double               InpMSBZScore       = 0.5;                 // MSB Momentum Z-Score Threshold
+input int                       InpPivotLen        = 7;                   // Pivot Lookback (Left/Right)
+input double                    InpMSBZScore       = 0.5;                 // MSB Momentum Z-Score Threshold
+input ENUM_APPLIED_PRICE_HA_ALL InpSourcePrice     = PRICE_CLOSE_STD;     // Price & Candle Source (Standard / Synthetic HA)
 
 input group "=== Visuals ==="
-input ENUM_OB_DISPLAY_MODE InpDisplayMode     = OB_MODE_HISTORICAL;  // Display Mode (Historical / Present)
-input int                  InpExtendRightBars = 15;                  // Active OB Right Extension (Chart Bars)
-input int                  InpMaxMSBLines     = 40;                  // Max Historical MSB Lines on Chart
-input int                  InpInstanceID      = 1;                   // Unique Indicator Instance ID
+input ENUM_OB_DISPLAY_MODE      InpDisplayMode     = OB_MODE_HISTORICAL;  // Display Mode (Historical / Present)
+input int                       InpExtendRightBars = 15;                  // Active OB Right Extension (Chart Bars)
+input int                       InpMaxMSBLines     = 40;                  // Max Historical MSB Lines on Chart
+input int                       InpInstanceID      = 1;                   // Unique Indicator Instance ID
 
 input group "=== Order Blocks ==="
-input int                  InpMaxOBs          = 10;                  // Max Tracked OBs (1 .. 100)
-input bool                 InpExtendBroken    = false;               // Extend Broken OBs (Latest <= 2 within 50 Bars)
-input bool                 InpHideOverlaps    = false;               // Hide Overlapping OBs
+input int                       InpMaxOBs          = 10;                  // Max Tracked OBs (1 .. 100)
+input bool                      InpExtendBroken    = false;               // Extend Broken OBs (Latest <= 2 within 50 Bars)
+input bool                      InpHideOverlaps    = false;               // Hide Overlapping OBs
 
 input group "=== Colors & Styling ==="
-input color                InpBullColor       = C'8,153,129';        // Bullish MSB & Standard OB Color
-input color                InpBearColor       = C'242,54,69';        // Bearish MSB & Standard OB Color
-input color                InpHPZBullColor    = C'29,233,182';       // Bullish High-Probability Zone (HPZ) Color
-input color                InpHPZBearColor    = C'255,82,82';        // Bearish High-Probability Zone (HPZ) Color
-input color                InpNeutralColor    = clrGray;             // Mitigated Historical OB Color
-input ENUM_LINE_STYLE      InpPOCStyle        = STYLE_DOT;           // OB Midline (POC) Line Style
-input int                  InpPOCWidth        = 1;                   // OB Midline (POC) Line Width
-input int                  InpLabelFontSize   = 8;                   // OB Quality & MSB Label Font Size
+input color                     InpBullColor       = C'8,153,129';        // Bullish MSB & Standard OB Color
+input color                     InpBearColor       = C'242,54,69';        // Bearish MSB & Standard OB Color
+input color                     InpHPZBullColor    = C'29,233,182';       // Bullish High-Probability Zone (HPZ) Color
+input color                     InpHPZBearColor    = C'255,82,82';        // Bearish High-Probability Zone (HPZ) Color
+input color                     InpNeutralColor    = clrGray;             // Mitigated Historical OB Color
+input ENUM_LINE_STYLE           InpPOCStyle        = STYLE_DOT;           // OB Midline (POC) Line Style
+input int                       InpPOCWidth        = 1;                   // OB Midline (POC) Line Width
+input int                       InpLabelFontSize   = 8;                   // OB Quality & MSB Label Font Size
 
 //--- Data Window Buffers (Chronological) ---
 double BufferReliability[];
@@ -221,9 +222,9 @@ void UpsertOBVisuals(const SOrderBlock &ob, const datetime t_right, const dateti
   }
 
 //+------------------------------------------------------------------+
-//| Upsert MSB Structural Breakout Line & Cleanly Padded Label       |
+//| Upsert MSB Structural Breakout Line & Symmetric Label            |
 //+------------------------------------------------------------------+
-void UpsertMSBVisuals(const SMSBEvent &msb, const double price_pad)
+void UpsertMSBVisuals(const SMSBEvent &msb, const double pad_bull, const double pad_bear)
   {
    string id_str = IntegerToString(msb.id);
    string line_n = g_prefix + "MSB_L_" + id_str;
@@ -243,7 +244,7 @@ void UpsertMSBVisuals(const SMSBEvent &msb, const double price_pad)
       ObjectSetInteger(0, line_n, OBJPROP_HIDDEN,     true);
      }
 
-   double lbl_price = msb.is_bull ? (msb.price + price_pad) : (msb.price - price_pad);
+   double lbl_price = msb.is_bull ? (msb.price + pad_bull) : (msb.price - pad_bear);
 
    if(ObjectFind(0, lbl_n) < 0)
      {
@@ -277,21 +278,22 @@ void RenderChartObjects(const datetime last_bar_time)
    for(int i = 0; i < ArraySize(rm_msbs); i++)
       DeleteMSBObjects(rm_msbs[i]);
 
-   color  chart_bg  = (color)ChartGetInteger(0, CHART_COLOR_BACKGROUND);
-   double price_pad = GetPixelPaddingPrice(5.0);
-   int    tf_sec    = PeriodSeconds(_Period);
+   color  chart_bg = (color)ChartGetInteger(0, CHART_COLOR_BACKGROUND);
+   double pad_bull = GetPixelPaddingPrice(5.0);
+   double pad_bear = GetPixelPaddingPrice(2.5); // Halved to compensate for font top-ascender spacing
+   int    tf_sec   = PeriodSeconds(_Period);
    if(tf_sec < 1)
       tf_sec = 60;
 
    datetime t_ext_box = last_bar_time + (datetime)(tf_sec * MathMax(1, InpExtendRightBars));
    datetime t_ext_lbl = last_bar_time + (datetime)(tf_sec * (MathMax(1, InpExtendRightBars) + 3));
 
-// 2. Render MSB Structural Lines & Padded Labels
+// 2. Render MSB Structural Lines & Symmetric Labels
    int msb_cnt = g_calculator.GetMSBCount();
    for(int i = 0; i < msb_cnt; i++)
      {
       SMSBEvent msb = g_calculator.GetMSB(i);
-      UpsertMSBVisuals(msb, price_pad);
+      UpsertMSBVisuals(msb, pad_bull, pad_bear);
      }
 
 // 3. Render Order Blocks (Iterate newest to oldest to track ExtendBroken <= 2 limit)
@@ -309,7 +311,7 @@ void RenderChartObjects(const datetime last_bar_time)
                             (ob.is_bull ? InpBullColor    : InpBearColor);
          color border_col = BlendColor(base_col, chart_bg, ob.is_hpz ? 0.35 : 0.55);
          color fill_col   = BlendColor(base_col, chart_bg, ob.is_hpz ? 0.80 : 0.85);
-         color poc_col    = BlendColor(base_col, chart_bg, ob.is_hpz ? 0.10 : 0.25); // Crisp dotted midline
+         color poc_col    = BlendColor(base_col, chart_bg, ob.is_hpz ? 0.10 : 0.25);
 
          UpsertOBVisuals(ob, t_ext_box, t_ext_lbl, border_col, fill_col, poc_col, base_col);
         }
@@ -325,11 +327,11 @@ void RenderChartObjects(const datetime last_bar_time)
          bool should_extend = InpExtendBroken && (mit_ext_cnt <= 2) && ((closed_bar - ob.mitigation_bar) <= 50);
 
          datetime r_time = should_extend ? t_ext_box : ob.mitigation_time;
-         datetime l_time = should_extend ? t_ext_lbl : (ob.mitigation_time + (datetime)tf_sec); // +1 bar clear separation
+         datetime l_time = should_extend ? t_ext_lbl : (ob.mitigation_time + (datetime)(tf_sec * 2)); // +2 bars clear separation
 
          color border_col = BlendColor(InpNeutralColor, chart_bg, 0.65);
          color fill_col   = BlendColor(InpNeutralColor, chart_bg, 0.88);
-         color poc_col    = BlendColor(InpNeutralColor, chart_bg, 0.35); // Distinct gray dotted midline
+         color poc_col    = BlendColor(InpNeutralColor, chart_bg, 0.35);
          color lbl_col    = BlendColor(InpNeutralColor, chart_bg, 0.35);
 
          UpsertOBVisuals(ob, r_time, l_time, border_col, fill_col, poc_col, lbl_col);
@@ -398,7 +400,7 @@ int OnInit()
 // 4. Detect Real vs Tick Volume (§10.5) & Initialize Engine
    bool use_real_vol = ((long)SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_LIMIT) > 0);
 
-   if(!g_calculator.Init(InpPivotLen, InpMSBZScore, InpDisplayMode,
+   if(!g_calculator.Init(InpPivotLen, InpMSBZScore, InpSourcePrice, InpDisplayMode,
                          InpMaxOBs, InpMaxMSBLines, InpExtendBroken, InpHideOverlaps, use_real_vol))
      {
       Print("Critical Error: Failed to initialize MSB & OB Toolkit Calculator.");
@@ -414,8 +416,9 @@ int OnInit()
 
    ObjectsDeleteAll(0, g_prefix);
 
+   string ha_tag = (InpSourcePrice <= PRICE_HA_CLOSE) ? " HA" : "";
    string tf_str = g_is_mtf_mode ? (" [" + EnumToString(g_calc_timeframe) + "]") : "";
-   IndicatorSetString(INDICATOR_SHORTNAME, StringFormat("MSB & OB Toolkit%s(P%d, Z%.1f)", tf_str, InpPivotLen, InpMSBZScore));
+   IndicatorSetString(INDICATOR_SHORTNAME, StringFormat("MSB & OB%s%s(P%d, Z%.1f)", ha_tag, tf_str, InpPivotLen, InpMSBZScore));
 
    if(g_is_mtf_mode)
       EventSetTimer(1);
