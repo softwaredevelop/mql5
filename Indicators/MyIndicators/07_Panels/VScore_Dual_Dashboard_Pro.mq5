@@ -386,7 +386,7 @@ void RenderCell(const string symbol, const double val, const string slot_tag,
                        }
                      else
                        {
-                        bg_color   = clrWhite;
+                        bg_color   = clrWhiteSmoke;
                         text_color = clrDarkGray;
                        }
      }
