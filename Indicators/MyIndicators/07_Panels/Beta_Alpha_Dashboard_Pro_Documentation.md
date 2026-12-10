@@ -1,41 +1,42 @@
-# Beta & Alpha Dashboard Pro (v1.00)
+# Beta & Alpha Dashboard Pro (v2.00)
 
-## Institutional Multi-Asset Cross-Asset Beta & Alpha Comparative Scanner
+## Institutional 4-Corner Multi-Asset Cross-Asset Beta & Alpha Scanner & Widget
 
-**Enterprise Ultra Edition — Single-Pass Benchmark, Overlap/Bridge/Hold Sync & 1-Click Chart Switcher for MetaTrader 5*
+**Enterprise UI Edition — Single-Pass Benchmark, Overlap/Bridge/Hold Sync, Group Title Headers & 1-Row Widget Mode for MetaTrader 5*
 
 ---
 
 ## 1. Executive Summary & Clean-Slate Architecture
 
-**Beta & Alpha Dashboard Pro (v1.00)** is the multi-asset comparative factor scanner of the Professional MQL5 Suite, anchored to the top-left chart corner (`CORNER_LEFT_UPPER`). Built for heterogeneous portfolios combining US/European equities (`NVDA`, `SAP`), equity indices (`US500`, `USTEC`, `DE40`), volatility gauges (`VIX`), commodities (`XAUUSD`), and 24/7 crypto (`BTCUSD`, `ETHUSD`), it evaluates an entire watchlist simultaneously against any user-selected benchmark (`InpBenchmarkSym`).
+**Beta & Alpha Dashboard Pro (v2.00)** is the unified cross-asset comparative factor scanner and on-chart telemetry HUD of the Professional MQL5 Suite. Built for heterogeneous watchlists mixing US/European equities (`NVDA`, `SAP`), equity indices (`US500`, `USTEC`, `DE40`), volatility gauges (`VIX`), commodities (`XAUUSD`), and 24/7 crypto (`BTCUSD`, `ETHUSD`), it evaluates every symbol simultaneously against any selected benchmark (`InpBenchmarkSym`).
 
-To maintain sub-millisecond performance without cross-session bias, the scanner implements a **Single-Pass Benchmark + Per-Row Observation Sync Architecture**: `PrepareBenchmarkHistory()` acquires the shared benchmark history strictly once per render cycle, and `ComputeSymbolBetaAlpha()` aligns each watchlist row individually using `Overlap`, `Bridge`, or `Time-Hold` session gating:
+Upgraded in **v2.00** to unify our Dashboard and Widget standards into one maintainable codebase, it preserves the **Single-Pass Benchmark + Per-Row Observation Sync Architecture** (`Overlap`, `Bridge`, `Hold`) while introducing **4-corner anchoring**, an optional **Group Title Header Bar** (`InpShowTitleHeader`) for separating asset groups across independent panels, full **column/row sizing controls**, seamless border-matched flat buttons (`OBJPROP_BORDER_COLOR = bg_color`) shielded against DirectX bleed, and **Single-Row Active Chart Widget Mode** when `InpMaxSymbols = 1` with empty `InpSymbols`:
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────┐
 │            BETA & ALPHA DASHBOARD PRO ARCHITECTURAL OVERVIEW           │
 ├────────────────────────────────────────────────────────────────────────┤
-│ 1. Single-Pass Benchmark      • Fetches InpBenchmarkSym once per cycle │
-│    (Extended 6x Lookback)       covering 24h vs 6.5h cash equities     │
+│ 1. Dual Mode (Dash / Widget)  • InpMaxSymbols > 1: Multi-Asset Scanner │
+│                               • InpMaxSymbols = 1 & Empty CSV: Active  │
+│                                 Chart Symbol Widget (_Symbol lock)     │
 ├────────────────────────────────────────────────────────────────────────┤
-│ 2. 3-Mode Session Sync        • BETA_SYNC_ACTIVE_OVERLAP (No-Gap Pure) │
-│    (Per-Row Alignment)        • BETA_SYNC_COMMON_BRIDGE / TIME_HOLD    │
+│ 2. Single-Pass Benchmark      • Fetches InpBenchmarkSym once per cycle │
+│    & 3-Mode Session Sync        + Overlap / Bridge / Hold per-row sync │
 ├────────────────────────────────────────────────────────────────────────┤
-│ 3. 1-Click Chart Switcher     • _SymBtn_<sym> triggers instant         │
-│    (OnChartEvent)               ChartSetSymbolPeriod(0, sym, _Period)  │
+│ 3. Optional Group Title Bar   • Full-width TitleHeader above Column    │
+│    & Multi-Instance ID          Headers; isolated via CAD_<Chart>_<ID> │
 ├────────────────────────────────────────────────────────────────────────┤
-│ 4. DirectX Anti-Bleed Shields • OBJ_RECTANGLE_LABEL (Z-Order 99) behind│
-│                                 every BORDER_FLAT OBJ_BUTTON (Z=100)   │
+│ 4. 4-Corner Exact Geometry    • Supports Top-Left, Bottom-Left,        │
+│    & Full Sizing Controls       Top-Right & Bottom-Right + Width/Height│
 ├────────────────────────────────────────────────────────────────────────┤
-│ 5. 250 ms Throttle & Isolation• Multi-instance CAD_<ChartID>_<Bench>   │
-│                               • Safe 250 ms DirectX redraw throttling  │
+│ 5. Seamless DirectX Shields   • OBJ_RECTANGLE_LABEL (Z=99) behind      │
+│    & 1-Click Chart Switching    BORDER_FLAT OBJ_BUTTON (Z=100)         │
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## 2. Mathematical Foundations: Single-Pass Benchmark & Async Row Alignment
+## 2. Mathematical Foundations & 4-Corner Coordinate Geometry
 
 ```text
    SINGLE-PASS SHARED BENCHMARK (Fetched 1x per Cycle)
@@ -51,33 +52,37 @@ To maintain sub-millisecond performance without cross-session bias, the scanner 
    └── Alpha = FormatAlpha(mean_Y - beta_raw * mean_X) [Cum% / bps / tStat]
 ```
 
-### 2.1. Shared Benchmark & Active Session Gate
+### 2.1. Shared Benchmark, Active Session Gate & Two-Pass Metrics
 
-In each render cycle, `PrepareBenchmarkHistory()` verifies benchmark readiness and pulls up to `MathMax(max_p * 6 + 100, 600)` candles for `InpBenchmarkSym`. For each target row symbol $s$, `ComputeSymbolBetaAlpha()` fetches `MathMax(max_p * 3 + 60, 250)` target bars, evaluates up to `eval_end` (`sym_copied - 1` for `LIVE`, `sym_copied - 2` for `CLOSED`), and gates each timestamp $t$ via:
+In each render cycle, `PrepareBenchmarkHistory()` pulls up to `MathMax(max_p * 6 + 100, 600)` candles for `InpBenchmarkSym` once. Each target row fetches `MathMax(max_p * 3 + 60, 250)` bars, evaluates up to `eval_end` (`LIVE` or `CLOSED`), and gates timestamps via $\text{bench\_active} = (t \ge b_{\text{time}} \;\land\; (t - b_{\text{time}}) < \text{tf\_sec})$:
 
-$$\text{bench\_active} = \left(t \ge b_{\text{time}} \;\land\; (t - b_{\text{time}}) < \text{tf\_sec}\right)$$
+- **`BETA_SYNC_ACTIVE_OVERLAP`:** Pure overlapping bars excluding overnight gaps; closed equities cleanly retain their last active reading.
+- **`BETA_SYNC_COMMON_BRIDGE`:** Equal-span bridge returns across closed hours.
+- **`BETA_SYNC_TIME_HOLD`:** Standard hold for `D1` charts and 24/7 or 23/5 watchlists.
 
-- **`BETA_SYNC_ACTIVE_OVERLAP` (Default):** Records log-return pairs strictly when `bench_active == true` and $\Delta t \le \text{max\_gap\_sec}$ (`1.5 * tf_sec` intraday; unconstrained on `D1+`). If a European stock (`SAP`) is already closed at night, its row cleanly retains its final active session Beta and Alpha rather than resetting to `0.0`.
-- **`BETA_SYNC_COMMON_BRIDGE`:** Records equal-span bridge returns from the previous common active point across overnight closures.
-- **`BETA_SYNC_TIME_HOLD`:** Records every chart bar, holding the prior benchmark price during closed gaps (`D1` charts and 24/7 or 23/5 instruments).
+From the resulting paired observations (`g_obs_x[]`, `g_obs_y[]`), exact 2-pass Beta ($\beta_s$) and Alpha ($\alpha_s$ in `Cum%`, `bps`, or `t-Stat`) are computed per row.
 
-### 2.2. Exact Two-Pass Row Metrics
+### 2.2. Exact 4-Corner Coordinate Equations
 
-From the resulting valid observation stream (`g_obs_x[]`, `g_obs_y[]`):
+Let $W_{\text{sym}} = \text{InpColSymWidth}$, $W_\beta = \text{InpColBetaWidth}$, $W_\alpha = \text{InpColAlphaWidth}$, $H = \text{InpRowHeight}$, $G = \text{InpGap}$, $\text{step}_y = H + G$, and $\text{total\_w} = W_{\text{sym}} + W_\beta + W_\alpha + 2 G$:
 
-1. **Cross-Asset Beta (over latest $N_b = \text{InpBetaPeriod}$):**
-   $$\beta_s = \left(\frac{\sum (X_j - \bar{X})(Y_j - \bar{Y})}{\sum (X_j - \bar{X})^2}\right) \cdot (\text{InpInvertBench} \;?\; -1.0 : +1.0)$$
-2. **Cross-Asset Alpha (over latest $N_a = \text{InpAlphaPeriod} \ge 4$):**
-   $$\alpha_{\text{obs}, s} = \bar{Y} - \beta_{\text{raw}, s} \bar{X}$$
-   Formatted as `CA_ALPHA_CUM_PCT` ($100 \cdot N_a \cdot \alpha_{\text{obs}, s}$), `CA_ALPHA_BPS_BAR` ($10000 \cdot \alpha_{\text{obs}, s}$), or `CA_ALPHA_TSTAT_IR` ($\alpha_{\text{obs}, s}\sqrt{N_a} / \sigma_{\varepsilon, s}$).
+- **Horizontal Column Offsets ($x_{\text{sym}}, x_\beta, x_\alpha$):**
+  - **Left Corners (`CAD_TOP_LEFT`, `CAD_BOTTOM_LEFT`):**
+    $$x_{\text{sym}} = X, \qquad x_\beta = X + W_{\text{sym}} + G, \qquad x_\alpha = X + W_{\text{sym}} + W_\beta + 2G$$
+  - **Right Corners (`CAD_TOP_RIGHT`, `CAD_BOTTOM_RIGHT`):**
+    $$x_{\text{sym}} = X + \text{total\_w}, \qquad x_\beta = X + W_\alpha + G + W_\beta, \qquad x_\alpha = X + W_\alpha$$
+
+- **Vertical Row Offsets ($y$):**
+  - **Top Corners (`CAD_TOP_LEFT`, `CAD_TOP_RIGHT`):**
+    `title_y = Y`, `col_hdr_y = InpShowTitleHeader ? (Y + step_y) : Y`, `row_y(r) = col_hdr_y + (r + 1) * step_y`.
+  - **Bottom Corners (`CAD_BOTTOM_LEFT`, `CAD_BOTTOM_RIGHT`):**
+    `row_y(r) = Y + (N - 1 - r) * step_y`, `col_hdr_y = Y + N * step_y`, `title_y = Y + (N + 1) * step_y`.
 
 ---
 
 ## 3. Thermal Palette & Configuration Matrices
 
 ### 3.1. 5-Zone Thermal Dashboard Cell Matrix
-
-Both `RenderBetaCell()` and `RenderAlphaCell()` map values into a symmetric 5-zone color palette:
 
 | Zone | Beta Condition | Alpha Condition | Background Color | Text Color | Interpretation |
 | :---: | :--- | :--- | :---: | :---: | :--- |
@@ -88,27 +93,24 @@ Both `RenderBetaCell()` and `RenderAlphaCell()` map values into a symmetric 5-zo
 | **Strong Negative** | $\beta \le -L_{\text{high}}$ | $\alpha \le -A_{\text{high}}$ | `clrCrimson` | `clrWhite` | Strong Inverse Beta / Strong Negative Alpha |
 | **Synchronizing** | `EMPTY_VALUE` | `EMPTY_VALUE` | `clrWhite` | `clrSilver` | Displays `"Sync..."` while symbol history loads |
 
-*(Active chart symbol buttons are highlighted using `InpActiveSymBG` (`clrSteelBlue`) and `InpActiveSymText` (`clrWhite`); inactive rows use `InpSymBG` (`clrLightGray`) and `InpSymText` (`clrBlack`).)*
+### 3.2. Watchlist, Widget & Anchor Modes
 
-### 3.2. Watchlist, Sync & Evaluation Modes
-
-| Setting | Mode | Operational Behavior |
+| Setting | Condition / Option | Operational Behavior |
 | :--- | :--- | :--- |
-| `InpSymbols` | Empty string (`""`) | Automatically populates rows from active MT5 Market Watch symbols up to `InpMaxSymbols` (handles broker-specific equity/CFD naming cleanly). |
-| `InpSymbols` | Non-empty CSV list | Scans the specified comma-separated symbols (`"USTEC,DE40,NVDA,SAP,BTCUSD"`). |
-| `InpSyncMode` | `BETA_SYNC_ACTIVE_OVERLAP` | Intraday pure overlap excluding overnight gaps (header shows `Overlap`). |
-| `InpSyncMode` | `BETA_SYNC_COMMON_BRIDGE` | Equal-span bridge returns across closed hours (header shows `Bridge`). |
-| `InpSyncMode` | `BETA_SYNC_TIME_HOLD` | Standard hold for `D1` charts and 24/7 or 23/5 watchlists (header shows `Hold`). |
-| `InpEvalBar` | `CA_DASH_BAR_LIVE` / `CLOSED` | Evaluates live forming candle vs last finalized closed candle (`[C]` tag). |
+| `InpSymbols` | Non-empty CSV (`"NVDA,SAP,..."`) | Validates `SYMBOL_EXIST`, enables via `SymbolSelect()`, displays up to `InpMaxSymbols`. |
+| `InpSymbols` | Empty (`""`) and `InpMaxSymbols == 1` | **Widget Mode:** Automatically locks to `_Symbol` and updates dynamically upon chart switches. |
+| `InpSymbols` | Empty (`""`) and `InpMaxSymbols > 1` | **Market Watch Mode:** Displays active Market Watch symbols and auto-syncs additions/removals. |
+| `InpShowTitleHeader` | `true` / `false` | Renders optional full-width `InpTitleText` group header bar above column headers. |
+| `InpAnchorCorner` | `CAD_TOP_LEFT`, `BOTTOM_LEFT`, `TOP_RIGHT`, `BOTTOM_RIGHT` | Anchors panel cleanly to any chart corner with consistent left-to-right columns. |
 
 ---
 
 ## 4. Synchronization, Throttling & 1-Click Switching Protocol
 
-1. **Dynamic Watchlist Discovery (`ParseSymbols`):** When `InpSymbols` is left empty, scans `SymbolsTotal(true)` directly so broker-specific suffixes (`.cash`, `.US`, `m`) require zero manual configuration. When a CSV list is supplied, missing symbols are skipped gracefully with a Journal warning.
-2. **250 ms DirectX Throttling & Reentrancy Guard:** `OnCalculate()` throttles `RenderDashboard()` to at most once every `250 ms` via `GetTickCount64()`, while `g_updating` prevents reentrant overlap. `OnTimer()` ensures continuous synchronization across off-hours and asynchronous broker downloads.
-3. **1-Click Chart Switching (`OnChartEvent`):** Clicking any symbol button (`_SymBtn_<sym>`) resets button state immediately and calls `ChartSetSymbolPeriod(0, symbol, _Period)`, switching the chart while preserving the active timeframe.
-4. **Clean Exit & Multi-Instance Isolation:** `OnDeinit()` kills the timer and runs `ObjectsDeleteAll(0, g_prefix); ChartRedraw(0);`, deleting strictly the objects owned by that `ChartID / Timeframe / Benchmark / InstanceID` dashboard.
+1. **Dynamic Watchlist & Widget Auto-Sync:** `ParseSymbols()` handles CSV lists, Market Watch scanning, and Single-Row Active Chart locking seamlessly, while `OnCalculate()` detects Market Watch count shifts and active-symbol widget switches in real time.
+2. **250 ms DirectX Throttling & Reentrancy Guard:** `OnCalculate()` throttles `RenderDashboard()` to at most once every `250 ms` via `GetTickCount64()`, while `g_updating` prevents overlapping redraws. `OnTimer()` ensures continuous synchronization across off-hours and initial downloads.
+3. **Dual-Layer 1-Click Chart Switching (`OnChartEvent`):** Clicking either `B__SymBtn_<sym>` (`Z = 100`) or `S__SymBtn_<sym>` (`Z = 99`) resets `OBJPROP_STATE = false` immediately and invokes `ChartSetSymbolPeriod(0, target_symbol, _Period)`. Clicking non-switcher cells resets button state cleanly without altering the chart.
+4. **Clean Exit & Multi-Instance Isolation:** Every object sets `OBJPROP_HIDDEN = true` and `OBJPROP_SELECTABLE = false`. `OnDeinit()` kills the timer and deletes strictly objects prefixed by `CAD_<ChartID>_<EnumToString(CalcTimeframe)>_<BenchmarkSym>_<InstanceID>_`.
 
 ---
 
@@ -116,35 +118,33 @@ Both `RenderBetaCell()` and `RenderAlphaCell()` map values into a symmetric 5-zo
 
 ### === Asset Selection & Timeframe Settings ===
 
-- **`InpSymbols`** (*default: `""`*): Comma-separated target symbols; leave empty to scan MT5 Market Watch automatically.
-- **`InpMaxSymbols`** (*default: `15`*): Maximum number of asset rows rendered (minimum: `1`).
-- **`InpTimeframe`** (*default: `PERIOD_CURRENT`*): Evaluation timeframe (`PERIOD_CURRENT` or any specific timeframe `PERIOD_M1` through `PERIOD_MN1`).
+- **`InpSymbols`** (*default: `""`*): Comma-separated target symbols; leave empty to scan Market Watch (or lock to `_Symbol` when `InpMaxSymbols == 1`).
+- **`InpMaxSymbols`** (*default: `15`*): Maximum displayed rows (`1` activates Widget mode when `InpSymbols` is empty).
+- **`InpTimeframe`** (*default: `PERIOD_CURRENT`*): Evaluation timeframe (`PERIOD_CURRENT` or higher HTF).
 - **`InpEvalBar`** (*default: `CA_DASH_BAR_LIVE`*): Selects `CA_DASH_BAR_LIVE` or `CA_DASH_BAR_CLOSED`.
 - **`InpRefreshSeconds`** (*default: `2`*): Background `OnTimer` refresh interval in seconds (minimum: `1`).
-- **`InpInstanceID`** (*default: `1`*): Unique integer identifier allowing multiple dashboards (e.g., `US500` vs `VIX`, or `M15` vs `D1`) on the same chart.
+- **`InpInstanceID`** (*default: `1`*): Unique integer identifier allowing multiple categorized panels on the same chart.
 
 ### === Benchmark & Session Sync Settings ===
 
-- **`InpBenchmarkSym`** (*default: `"US500"`*): Any valid broker symbol used as benchmark (e.g., `"US500"`, `"USTEC"`, `"VIX"`, `"BTCUSD"`).
+- **`InpBenchmarkSym`** (*default: `"US500"`*): Any valid broker benchmark symbol (`"US500"`, `"USTEC"`, `"VIX"`, `"BTCUSD"`).
 - **`InpSyncMode`** (*default: `BETA_SYNC_ACTIVE_OVERLAP`*): Selects `BETA_SYNC_ACTIVE_OVERLAP`, `BETA_SYNC_COMMON_BRIDGE`, or `BETA_SYNC_TIME_HOLD`.
-- **`InpInvertBench`** (*default: `false`*): Multiplies benchmark series by `-1.0` for Beta (useful when aligning inverse benchmarks like `VIX`).
+- **`InpInvertBench`** (*default: `false`*): Multiplies benchmark returns by `-1.0` for Beta.
 
-### === Cross-Asset Beta Settings ===
+### === Cross-Asset Beta & Alpha Settings ===
 
-- **`InpBetaPeriod`** (*default: `20`*): Rolling Beta observation window (minimum: `3`).
-- **`InpHighBetaLvl`** (*default: `1.00`*) / **`InpLowBetaLvl`** (*default: `0.25`*): Beta sensitivity thresholds (`0.0 <= Low < High`).
+- **`InpBetaPeriod`** (`20`, min `3`), **`InpHighBetaLvl`** (`1.00`), **`InpLowBetaLvl`** (`0.25`).
+- **`InpAlphaPeriod`** (`20`, min `4`), **`InpScaleMode`** (`CA_ALPHA_CUM_PCT` / `BPS_BAR` / `TSTAT_IR`), **`InpHighAlphaLvl`** (`1.00`), **`InpLowAlphaLvl`** (`0.20`).
 
-### === Cross-Asset Alpha Settings ===
+### === Placement, Group Header & Sizing (Pixels) ===
 
-- **`InpAlphaPeriod`** (*default: `20`*): Rolling Alpha observation window (minimum: `4`).
-- **`InpScaleMode`** (*default: `CA_ALPHA_CUM_PCT`*): Selects `CA_ALPHA_CUM_PCT`, `CA_ALPHA_BPS_BAR`, or `CA_ALPHA_TSTAT_IR`.
-- **`InpHighAlphaLvl`** (*default: `1.00`*) / **`InpLowAlphaLvl`** (*default: `0.20`*): Alpha thresholds (use `2.00 / 0.50` for `tStat`).
+- **`InpAnchorCorner`** (*default: `CAD_TOP_LEFT`*): Selects `CAD_TOP_LEFT`, `CAD_BOTTOM_LEFT`, `CAD_TOP_RIGHT`, or `CAD_BOTTOM_RIGHT`.
+- **`InpTableX`** (`20`) / **`InpTableY`** (`50`), **`InpColSymWidth`** (`115`), **`InpColBetaWidth`** (`115`), **`InpColAlphaWidth`** (`120`), **`InpRowHeight`** (`22`), **`InpGap`** (`2`), **`InpFontSize`** (`9`).
+- **`InpShowTitleHeader`** (*default: `false`*) / **`InpTitleText`** (*default: `"Cross-Asset Group"`*): Enables and titles the optional group header bar above the column headers.
 
-### === Dashboard Placement & Visuals (Pixels) ===
+### === Visual Theme Colors ===
 
-- **`InpTableX`** (*default: `20`*) / **`InpTableY`** (*default: `50`*): Top-left pixel offset (`CORNER_LEFT_UPPER`, rows expand downward).
-- **`InpFontSize`** (*default: `9`*): `Trebuchet MS` font size.
-- **`InpHeaderBG`**, **`InpHeaderText`**, **`InpActiveSymBG`**, **`InpActiveSymText`**, **`InpSymBG`**, **`InpSymText`**, **`InpColorNeutralBG`**, **`InpColorNeutralTx`**, **`InpColorPosNorm`**, **`InpColorPosHigh`**, **`InpColorNegNorm`**, **`InpColorNegHigh`**: Complete color customization for headers, active/inactive symbol buttons, and 5-zone metric cells.
+- **`InpTitleBG`** (`clrMidnightBlue`), **`InpTitleTextCol`** (`clrWhite`), **`InpHeaderBG`** (`clrDarkSlateGray`), **`InpHeaderText`** (`clrWhite`), **`InpActiveSymBG`** (`clrSteelBlue`), **`InpActiveSymText`** (`clrWhite`), **`InpSymBG`** (`clrLightGray`), **`InpSymText`** (`clrBlack`), **`InpColorNeutralBG`**, **`InpColorNeutralTx`**, **`InpColorPosNorm`**, **`InpColorPosHigh`**, **`InpColorNegNorm`**, **`InpColorNegHigh`**.
 
 ---
 
@@ -154,34 +154,32 @@ Both `RenderBetaCell()` and `RenderAlphaCell()` map values into a symmetric 5-zo
 ┌────────────────────────────────────────────────────────────────────────┐
 │               BETA & ALPHA DASHBOARD PRO PLAYBOOKS                     │
 ├────────────────────────────────────────────────────────────────────────┤
-│ 1. Equity Sector Leadership: Scan NVDA/AAPL/MSFT/SAP vs US500; click   │
-│                              highest Beta + Blue tStat >= +2.0 leader. │
-│ 2. Crypto Altcoin Rotation:  Set InpBenchmarkSym = "BTCUSD" (Time-Hold)│
-│                              to spot high-Beta / +Alpha alt breakouts. │
-│ 3. Relative Weakness Hedge:  Pair strongest +Alpha stock (Long) against│
-│                              weakest -Alpha stock (Short) vs US500.    │
-│ 4. Dual-Horizon Side-by-Side:Attach M15 (X=20) + D1 (X=390) instances  │
-│                              for complete tactical + strategic matrix. │
+│ 1. Categorized Multi-Panels:  Run Instance 1 ("US Equities", Top-Left) │
+│                               + Instance 2 ("Crypto", Top-Right).      │
+│ 2. 1-Row Chart Widget Mode:   Set InpSymbols="", InpMaxSymbols=1,      │
+│                               CAD_BOTTOM_LEFT for single-chart HUD.    │
+│ 3. Equity Sector Leadership:  Scan NVDA/AAPL/SAP vs US500; click Blue  │
+│                               Beta + Blue Alpha tStat >= +2.0 leader.  │
+│ 4. Market-Neutral Pairing:    Pair highest +Alpha stock (Long) against │
+│                               weakest -Alpha stock (Short), Beta-sized.│
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
-### 6.1. Playbook 1: Equity & Index Leadership Rotation (`US500` Benchmark)
+### 6.1. Playbook 1: Categorized Multi-Asset Group Dashboards (`InpShowTitleHeader = true`)
 
-- **Setup:** Set `InpBenchmarkSym = "US500"`, `InpSyncMode = BETA_SYNC_ACTIVE_OVERLAP`, `InpScaleMode = CA_ALPHA_TSTAT_IR`, `InpHighAlphaLvl = 2.0`, `InpLowAlphaLvl = 0.5`.
-- **Logic:** When `US500` breaks upward, scan your equity/index Market Watch table. Click the `_SymBtn_` displaying both aggressive High-Beta (`clrDodgerBlue`, `>= 1.00`) and statistically significant positive Alpha (`▲ >= +2.00`) to focus capital on true market leaders rather than lagging laggards.
+- **Setup:**
+  - Instance 1: `InpSymbols = "NVDA,AAPL,MSFT,SAP"`, `InpBenchmarkSym = "US500"`, `InpShowTitleHeader = true`, `InpTitleText = "Equities vs US500"`, `InpAnchorCorner = CAD_TOP_LEFT`, `InpInstanceID = 1`.
+  - Instance 2: `InpSymbols = "ETHUSD,SOLUSD,ADAUSD,SUIUSD"`, `InpBenchmarkSym = "BTCUSD"`, `InpSyncMode = BETA_SYNC_TIME_HOLD`, `InpShowTitleHeader = true`, `InpTitleText = "Altcoins vs BTC"`, `InpAnchorCorner = CAD_TOP_RIGHT`, `InpInstanceID = 2`.
+- **Logic:** Separates completely different asset classes and benchmarks onto titled panels on the same chart with 1-click symbol navigation.
 
-### 6.2. Playbook 2: 24/7 Crypto Watchlist Scanning (`BTCUSD` Benchmark)
+### 6.2. Playbook 2: Single-Row Active Chart Widget (`InpMaxSymbols = 1`)
 
-- **Setup:** Set `InpSymbols = "ETHUSD,SOLUSD,ADAUSD,DOGEUSD,SUIUSD"`, `InpBenchmarkSym = "BTCUSD"`, `InpSyncMode = BETA_SYNC_TIME_HOLD`.
-- **Logic:** Instantly ranks which altcoins are amplifying Bitcoin rallies (`Beta > 1.2`) and attracting independent inflows (`+Alpha`).
+- **Setup:** Set `InpSymbols = ""`, `InpMaxSymbols = 1`, `InpAnchorCorner = CAD_BOTTOM_LEFT`, `InpTableY = 30`.
+- **Logic:** Automatically locks to `_Symbol` and updates whenever you switch charts—eliminating the need to maintain a separate widget indicator.
 
 ### 6.3. Playbook 3: Market-Neutral Long/Short Equity Pairing
 
 - **Logic:** Under `InpSyncMode = BETA_SYNC_ACTIVE_OVERLAP`, pair the highest positive-Alpha symbol (`▲ +tStat >= 2.0`) Long against the weakest negative-Alpha symbol (`▼ -tStat <= -2.0`) Short, sizing legs inversely by their displayed Beta values to neutralize broad market (`US500`) exposure.
-
-### 6.4. Playbook 4: Side-by-Side Intraday & Daily Matrix
-
-- **Setup:** Attach Instance 1 (`InpTimeframe = PERIOD_M15`, `InpTableX = 20`, `InpInstanceID = 1`) and Instance 2 (`InpTimeframe = PERIOD_D1`, `InpSyncMode = BETA_SYNC_TIME_HOLD`, `InpTableX = 390`, `InpInstanceID = 2`) on an anchor chart.
 
 > **Risk & Testing Disclaimer:** This dashboard scanner renders statistical regression metrics across asynchronous time series strictly for analytical and research purposes. It does not guarantee profitability or risk-free trading. All trading decisions, pair selections, and automated systems guided by these metrics require thorough out-of-sample validation and forward testing; historical backtest results do not guarantee future performance.
 
@@ -196,22 +194,23 @@ Because **Beta & Alpha Dashboard Pro** is a pure chart interface (`#property ind
 All objects share the instance-isolated prefix:
 `CAD_<ChartID>_<EnumToString(CalcTimeframe)>_<BenchmarkSym>_<InstanceID>_`
 
-| Cell Role | Raster Shield (`Z=99`, `OBJ_RECTANGLE_LABEL`) | Foreground Button (`Z=100`, `OBJ_BUTTON`) | Coordinates `(X, Y, W, H)` |
-| :--- | :--- | :--- | :--- |
-| **Header: Symbol** | `<prefix>S_H_Sym` | `<prefix>B_H_Sym` | `(X, Y, 115, 22)` |
-| **Header: Beta** | `<prefix>S_H_Beta` | `<prefix>B_H_Beta` | `(X + 117, Y, 115, 22)` |
-| **Header: Alpha** | `<prefix>S_H_Alpha` | `<prefix>B_H_Alpha` | `(X + 234, Y, 120, 22)` |
-| **Row `r`: Switcher** | `<prefix>S__SymBtn_<sym>` | `<prefix>B__SymBtn_<sym>` | `(X, Y + 24 + 24*r, 115, 22)` |
-| **Row `r`: Beta** | `<prefix>S_Beta_<sym>` | `<prefix>B_Beta_<sym>` | `(X + 117, Y + 24 + 24*r, 115, 22)` |
-| **Row `r`: Alpha** | `<prefix>S_Alpha_<sym>` | `<prefix>B_Alpha_<sym>` | `(X + 234, Y + 24 + 24*r, 120, 22)` |
+| Cell Role | Raster Shield (`Z=99`, `OBJ_RECTANGLE_LABEL`) | Foreground Button (`Z=100`, `OBJ_BUTTON`) | Width |
+| :--- | :--- | :--- | :---: |
+| **Optional Group Title** | `<prefix>S_TitleHeader` | `<prefix>B_TitleHeader` | `total_w` |
+| **Header: Symbol** | `<prefix>S_H_Sym` | `<prefix>B_H_Sym` | `InpColSymWidth` |
+| **Header: Beta** | `<prefix>S_H_Beta` | `<prefix>B_H_Beta` | `InpColBetaWidth` |
+| **Header: Alpha** | `<prefix>S_H_Alpha` | `<prefix>B_H_Alpha` | `InpColAlphaWidth` |
+| **Row `r`: Switcher** | `<prefix>S__SymBtn_<sym>` | `<prefix>B__SymBtn_<sym>` | `InpColSymWidth` |
+| **Row `r`: Beta** | `<prefix>S_Beta_<sym>` | `<prefix>B_Beta_<sym>` | `InpColBetaWidth` |
+| **Row `r`: Alpha** | `<prefix>S_Alpha_<sym>` | `<prefix>B_Alpha_<sym>` | `InpColAlphaWidth` |
 
 ### Programmatic Attachment Snippet (MQL5)
 
 ```mql5
-//--- Example: Attach Beta & Alpha Dashboard Pro to the active chart window
+//--- Example: Attach a Bottom-Left 1-Row Active Chart Cross-Asset Beta/Alpha Widget
 int dash_handle = iCustom(_Symbol, _Period, "Beta_Alpha_Dashboard_Pro",
-                          "",                        // InpSymbols (Empty = Market Watch)
-                          15,                        // InpMaxSymbols
+                          "",                        // InpSymbols (Empty + Max=1 -> Active Chart)
+                          1,                         // InpMaxSymbols
                           PERIOD_CURRENT,            // InpTimeframe
                           CA_DASH_BAR_LIVE,          // InpEvalBar
                           2,                         // InpRefreshSeconds
@@ -224,7 +223,7 @@ int dash_handle = iCustom(_Symbol, _Period, "Beta_Alpha_Dashboard_Pro",
                           0.25,                      // InpLowBetaLvl
                           20,                        // InpAlphaPeriod
                           CA_ALPHA_CUM_PCT           // InpScaleMode
-                          // ... visual parameters fall back to defaults
+                          // ... sizing & visual parameters fall back to defaults
                          );
 
 if(dash_handle != INVALID_HANDLE)
