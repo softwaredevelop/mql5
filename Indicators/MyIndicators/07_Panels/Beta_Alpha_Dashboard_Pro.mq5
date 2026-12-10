@@ -3,9 +3,9 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "1.00" // Universal Cross-Asset Edition: Single-Pass Benchmark, Overlap/Bridge/Hold & 1-Click Switcher
+#property version     "2.00" // Enterprise UI Edition: 4-Corner Geometry, Group Title Header, 1-Row Widget Mode & Shields
 #property description "Multi-Asset Cross-Asset Beta & Alpha Comparative Scanner against Benchmark (US500, VIX, BTC, etc.)."
-#property description "Handles asynchronous sessions with DirectX Anti-Bleed Shields & 1-Click Chart Switching."
+#property description "Supports 4-Corner Anchoring, Group Title Header, Single-Row Active Chart Mode & 1-Click Switching."
 
 #property indicator_chart_window
 #property indicator_buffers 0
@@ -26,10 +26,22 @@ enum ENUM_CA_DASH_EVAL_BAR
   };
 #endif
 
+//--- 4-Corner Anchor Enum
+#ifndef ENUM_CAD_CORNER_DEFINED
+#define ENUM_CAD_CORNER_DEFINED
+enum ENUM_CAD_CORNER
+  {
+   CAD_TOP_LEFT     = CORNER_LEFT_UPPER,   // Anchor: Top-Left Corner
+   CAD_BOTTOM_LEFT  = CORNER_LEFT_LOWER,   // Anchor: Bottom-Left Corner
+   CAD_TOP_RIGHT    = CORNER_RIGHT_UPPER,  // Anchor: Top-Right Corner
+   CAD_BOTTOM_RIGHT = CORNER_RIGHT_LOWER   // Anchor: Bottom-Right Corner
+  };
+#endif
+
 //--- Input Parameters ---
 input group "=== Asset Selection & Timeframe Settings ==="
-input string                   InpSymbols        = "";                       // Symbols (Comma-separated, empty = Market Watch)
-input int                      InpMaxSymbols     = 15;                       // Maximum Symbols to Display
+input string                   InpSymbols        = "";                       // Symbols (CSV; Empty & Max=1 -> Active Chart Widget)
+input int                      InpMaxSymbols     = 15;                       // Maximum Displayed Rows (1 = Widget Mode if CSV Empty)
 input ENUM_TIMEFRAMES          InpTimeframe      = PERIOD_CURRENT;           // Calculation Timeframe (Current or HTF)
 input ENUM_CA_DASH_EVAL_BAR    InpEvalBar        = CA_DASH_BAR_LIVE;         // Evaluated Bar (Live vs Closed)
 input int                      InpRefreshSeconds = 2;                        // Background Timer Fallback (Seconds)
@@ -54,12 +66,24 @@ input double                   InpLowAlphaLvl    = 0.20;                     // 
 //+------------------------------------------------------------------+
 //|                                                                  |
 //+------------------------------------------------------------------+
-input group "=== Dashboard Placement & Visuals (Pixels) ==="
-input int                      InpTableX         = 20;                       // Table X Offset (From Left)
-input int                      InpTableY         = 50;                       // Table Y Offset (From Top)
+input group "=== Placement, Group Header & Sizing (Pixels) ==="
+input ENUM_CAD_CORNER          InpAnchorCorner   = CAD_TOP_LEFT;             // Dashboard Anchor Corner
+input int                      InpTableX         = 20;                       // Horizontal Offset (From Corner)
+input int                      InpTableY         = 50;                       // Vertical Offset (From Corner)
+input int                      InpColSymWidth    = 115;                      // Symbol Column Width (Pixels)
+input int                      InpColBetaWidth   = 115;                      // Beta Column Width (Pixels)
+input int                      InpColAlphaWidth  = 120;                      // Alpha Column Width (Pixels)
+input int                      InpRowHeight      = 22;                       // Row Height (Pixels)
+input int                      InpGap            = 2;                        // Gap Between Cells (Pixels)
 input int                      InpFontSize       = 9;                        // UI Font Size
-input color                    InpHeaderBG       = clrDarkSlateGray;         // Header Background Color
-input color                    InpHeaderText     = clrWhite;                 // Header Text Color
+input bool                     InpShowTitleHeader= false;                    // Display Optional Group Header Bar Above Table
+input string                   InpTitleText      = "Cross-Asset Group";      // Group Header Bar Title
+
+input group "=== Visual Theme Colors ==="
+input color                    InpTitleBG        = clrMidnightBlue;          // Group Header Background Color
+input color                    InpTitleTextCol   = clrWhite;                 // Group Header Text Color
+input color                    InpHeaderBG       = clrDarkSlateGray;         // Column Header Background Color
+input color                    InpHeaderText     = clrWhite;                 // Column Header Text Color
 input color                    InpActiveSymBG    = clrSteelBlue;             // Active Chart Symbol Background
 input color                    InpActiveSymText  = clrWhite;                 // Active Chart Symbol Text
 input color                    InpSymBG          = clrLightGray;             // Inactive Symbol Background
@@ -74,6 +98,8 @@ input color                    InpColorNegHigh   = clrCrimson;               // 
 //--- Persistent Working Buffers (Chronological, Zero Heap Churn) ---
 string   g_symbols[];
 int      g_symbols_total  = 0;
+int      g_last_mw_total  = -1;
+string   g_active_sym     = "";
 MqlRates g_bench_rates[];
 int      g_bench_count    = 0;
 double   g_obs_x[];
@@ -86,12 +112,14 @@ bool            g_updating       = false;
 ulong           g_last_render_ms = 0;
 
 //+------------------------------------------------------------------+
-//| Parse Target Symbol List (Custom CSV or Market Watch)            |
+//| Parse Symbols (CSV, Market Watch, or 1-Row Active Chart Widget)  |
 //+------------------------------------------------------------------+
 void ParseSymbols(void)
   {
    ArrayFree(g_symbols);
    g_symbols_total = 0;
+
+   int max_rows = MathMax(1, InpMaxSymbols);
 
    if(InpSymbols != "" && InpSymbols != NULL)
      {
@@ -118,29 +146,38 @@ void ParseSymbols(void)
                PrintFormat("Dashboard Warning: Symbol '%s' not found on broker, skipping.", sym);
               }
 
-         if(valid >= InpMaxSymbols)
+         if(valid >= max_rows)
             break;
         }
       g_symbols_total = valid;
      }
    else
-     {
-      int total = SymbolsTotal(true);
-      int count = 0;
-      for(int i = 0; i < total; i++)
+      if(max_rows == 1)
         {
-         string sym = SymbolName(i, true);
-         if(sym != "" && sym != NULL)
-           {
-            ArrayResize(g_symbols, count + 1);
-            g_symbols[count] = sym;
-            count++;
-           }
-         if(count >= InpMaxSymbols)
-            break;
+         // Single-Row Widget Mode: Lock automatically to active chart symbol
+         ArrayResize(g_symbols, 1);
+         g_symbols[0]    = _Symbol;
+         g_symbols_total = 1;
         }
-      g_symbols_total = count;
-     }
+      else
+        {
+         int total = SymbolsTotal(true);
+         g_last_mw_total = total;
+         int count = 0;
+         for(int i = 0; i < total; i++)
+           {
+            string sym = SymbolName(i, true);
+            if(sym != "" && sym != NULL)
+              {
+               ArrayResize(g_symbols, count + 1);
+               g_symbols[count] = sym;
+               count++;
+              }
+            if(count >= max_rows)
+               break;
+           }
+         g_symbols_total = count;
+        }
   }
 
 //+------------------------------------------------------------------+
@@ -349,11 +386,11 @@ void UpsertCell(const string suffix, const string text,
    string shield_name = g_prefix + "S_" + suffix;
    string btn_name    = g_prefix + "B_" + suffix;
 
-// 1. Solid Raster Shield (Z-Order 99) prevents DirectX semi-transparency bleed
+// 1. Solid Opaque Raster Shield (Z-Order 99) prevents DirectX bleed
    if(ObjectFind(0, shield_name) < 0)
      {
       ObjectCreate(0, shield_name, OBJ_RECTANGLE_LABEL, 0, 0, 0);
-      ObjectSetInteger(0, shield_name, OBJPROP_CORNER,      CORNER_LEFT_UPPER);
+      ObjectSetInteger(0, shield_name, OBJPROP_CORNER, (ENUM_BASE_CORNER)InpAnchorCorner);
       ObjectSetInteger(0, shield_name, OBJPROP_BORDER_TYPE, BORDER_FLAT);
       ObjectSetInteger(0, shield_name, OBJPROP_BACK,        false);
       ObjectSetInteger(0, shield_name, OBJPROP_SELECTABLE,  false);
@@ -367,11 +404,11 @@ void UpsertCell(const string suffix, const string text,
    ObjectSetInteger(0, shield_name, OBJPROP_BGCOLOR,   bg_color);
    ObjectSetInteger(0, shield_name, OBJPROP_COLOR,     bg_color);
 
-// 2. Flat Button Foreground Cell (Z-Order 100)
+// 2. Seamless Flat Button Foreground Cell (Z-Order 100)
    if(ObjectFind(0, btn_name) < 0)
      {
       ObjectCreate(0, btn_name, OBJ_BUTTON, 0, 0, 0);
-      ObjectSetInteger(0, btn_name, OBJPROP_CORNER,      CORNER_LEFT_UPPER);
+      ObjectSetInteger(0, btn_name, OBJPROP_CORNER, (ENUM_BASE_CORNER)InpAnchorCorner);
       ObjectSetInteger(0, btn_name, OBJPROP_FONTSIZE,    InpFontSize);
       ObjectSetString(0,  btn_name, OBJPROP_FONT,        "Trebuchet MS");
       ObjectSetInteger(0, btn_name, OBJPROP_BORDER_TYPE, BORDER_FLAT);
@@ -486,22 +523,57 @@ void RenderAlphaCell(const string symbol, const double val, const int x, const i
   }
 
 //+------------------------------------------------------------------+
-//| Render Full Comparative Cross-Asset Dashboard                    |
+//| Render Full 4-Corner Comparative Cross-Asset Dashboard / Widget  |
 //+------------------------------------------------------------------+
 void RenderDashboard(void)
   {
    if(g_updating || g_symbols_total <= 0)
       return;
 
-   g_updating = true;
+   g_updating   = true;
+   g_active_sym = _Symbol;
 
-   int col_w_sym   = 115;
-   int col_w_beta  = 115;
-   int col_w_alpha = 120;
-   int row_h       = 22;
+   int col_w_sym   = MathMax(40, InpColSymWidth);
+   int col_w_beta  = MathMax(40, InpColBetaWidth);
+   int col_w_alpha = MathMax(40, InpColAlphaWidth);
+   int row_h       = MathMax(14, InpRowHeight);
+   int gap         = MathMax(0,  InpGap);
+   int step_y      = row_h + gap;
+   int total_w     = col_w_sym + col_w_beta + col_w_alpha + 2 * gap;
 
-// 1. Table Header Row (Top-Left Growing Downwards)
-   int    header_y  = InpTableY;
+   bool is_bottom = (InpAnchorCorner == CAD_BOTTOM_LEFT || InpAnchorCorner == CAD_BOTTOM_RIGHT);
+   bool is_right  = (InpAnchorCorner == CAD_TOP_RIGHT   || InpAnchorCorner == CAD_BOTTOM_RIGHT);
+
+   int x_sym   = is_right ? (InpTableX + total_w)                         : InpTableX;
+   int x_beta  = is_right ? (InpTableX + col_w_alpha + gap + col_w_beta)  : (InpTableX + col_w_sym + gap);
+   int x_alpha = is_right ? (InpTableX + col_w_alpha)                     : (InpTableX + col_w_sym + col_w_beta + 2 * gap);
+
+   int title_y   = 0;
+   int col_hdr_y = 0;
+
+   if(is_bottom)
+     {
+      col_hdr_y = InpTableY + g_symbols_total * step_y;
+      title_y   = InpTableY + (g_symbols_total + 1) * step_y;
+     }
+   else
+     {
+      title_y   = InpTableY;
+      col_hdr_y = InpShowTitleHeader ? (InpTableY + step_y) : InpTableY;
+     }
+
+// 1. Optional Group Title Header Bar (Sits above Column Headers)
+   if(InpShowTitleHeader)
+     {
+      UpsertCell("TitleHeader", InpTitleText, x_sym, title_y, total_w, row_h, InpTitleBG, InpTitleTextCol);
+     }
+   else
+     {
+      ObjectDelete(0, g_prefix + "S_TitleHeader");
+      ObjectDelete(0, g_prefix + "B_TitleHeader");
+     }
+
+// 2. Static Column Header Row
    string tf_str    = StringSubstr(EnumToString(g_calc_timeframe), 7);
    string bar_tag   = (InpEvalBar == CA_DASH_BAR_CLOSED) ? " [C]" : "";
    string sync_str  = (InpSyncMode == BETA_SYNC_ACTIVE_OVERLAP) ? "Overlap" :
@@ -511,25 +583,26 @@ void RenderDashboard(void)
    string bench_hdr = StringFormat("Beta (%s%s)", InpBenchmarkSym, InpInvertBench ? " Inv" : "");
    string alpha_hdr = StringFormat("Alpha (%s %s)", sync_str, scale_str);
 
-   UpsertCell("H_Sym",   "Symbol (" + tf_str + ")" + bar_tag, InpTableX, header_y, col_w_sym, row_h, InpHeaderBG, InpHeaderText);
-   UpsertCell("H_Beta",  bench_hdr, InpTableX + col_w_sym + 2, header_y, col_w_beta, row_h, InpHeaderBG, InpHeaderText);
-   UpsertCell("H_Alpha", alpha_hdr, InpTableX + col_w_sym + col_w_beta + 4, header_y, col_w_alpha, row_h, InpHeaderBG, InpHeaderText);
+   UpsertCell("H_Sym",   "Symbol (" + tf_str + ")" + bar_tag, x_sym,   col_hdr_y, col_w_sym,   row_h, InpHeaderBG, InpHeaderText);
+   UpsertCell("H_Beta",  bench_hdr,                           x_beta,  col_hdr_y, col_w_beta,  row_h, InpHeaderBG, InpHeaderText);
+   UpsertCell("H_Alpha", alpha_hdr,                           x_alpha, col_hdr_y, col_w_alpha, row_h, InpHeaderBG, InpHeaderText);
 
-// 2. Fetch Shared Benchmark History Once for All Rows
+// 3. Fetch Shared Benchmark History Once for All Rows
    bool bench_ready = PrepareBenchmarkHistory();
 
-// 3. Render Each Asset Row
+// 4. Render Each Asset Row
    for(int r = 0; r < g_symbols_total; r++)
      {
       string sym   = g_symbols[r];
-      int    row_y = InpTableY + row_h + 2 + (r * (row_h + 2));
+      int    row_y = is_bottom ? (InpTableY + (g_symbols_total - 1 - r) * step_y)
+                     : (col_hdr_y + step_y + r * step_y);
 
       bool  is_active = (sym == _Symbol);
       color s_bg      = is_active ? InpActiveSymBG   : InpSymBG;
       color s_tx      = is_active ? InpActiveSymText : InpSymText;
 
       // Clickable Symbol Switcher Button (Prefix *_SymBtn_* per §15.5)
-      UpsertCell("_SymBtn_" + sym, sym, InpTableX, row_y, col_w_sym, row_h, s_bg, s_tx);
+      UpsertCell("_SymBtn_" + sym, sym, x_sym, row_y, col_w_sym, row_h, s_bg, s_tx);
 
       double beta_val  = EMPTY_VALUE;
       double alpha_val = EMPTY_VALUE;
@@ -537,8 +610,8 @@ void RenderDashboard(void)
       if(bench_ready)
          ComputeSymbolBetaAlpha(sym, beta_val, alpha_val);
 
-      RenderBetaCell(sym,  beta_val,  InpTableX + col_w_sym + 2, row_y, col_w_beta,  row_h);
-      RenderAlphaCell(sym, alpha_val, InpTableX + col_w_sym + col_w_beta + 4, row_y, col_w_alpha, row_h);
+      RenderBetaCell(sym,  beta_val,  x_beta,  row_y, col_w_beta,  row_h);
+      RenderAlphaCell(sym, alpha_val, x_alpha, row_y, col_w_alpha, row_h);
      }
 
    ChartRedraw(0);
@@ -552,6 +625,7 @@ int OnInit()
   {
    g_updating       = false;
    g_last_render_ms = 0;
+   g_last_mw_total  = -1;
    g_bench_count    = 0;
 
 // 1. Timeframe Resolution
@@ -561,10 +635,11 @@ int OnInit()
 
 // 2. Validate Core Inputs & Benchmark Existence
    if(InpMaxSymbols < 1 || InpBetaPeriod < 3 || InpAlphaPeriod < 4 ||
+      InpColSymWidth < 40 || InpColBetaWidth < 40 || InpColAlphaWidth < 40 || InpRowHeight < 14 ||
       InpLowBetaLvl < 0.0 || InpHighBetaLvl <= InpLowBetaLvl ||
       InpLowAlphaLvl < 0.0 || InpHighAlphaLvl <= InpLowAlphaLvl)
      {
-      Print("Critical Error: Invalid dashboard period, max symbols, or threshold parameters.");
+      Print("Critical Error: Invalid dashboard sizing, period, max symbols, or threshold parameters.");
       return INIT_PARAMETERS_INCORRECT;
      }
 
@@ -592,7 +667,7 @@ int OnInit()
       return INIT_PARAMETERS_INCORRECT;
      }
 
-   IndicatorSetString(INDICATOR_SHORTNAME, StringFormat("Beta/Alpha Dashboard (%s vs %s)", EnumToString(g_calc_timeframe), InpBenchmarkSym));
+   IndicatorSetString(INDICATOR_SHORTNAME, StringFormat("Beta/Alpha Dashboard (%s vs %s | ID:%d)", EnumToString(g_calc_timeframe), InpBenchmarkSym, InpInstanceID));
 
    RenderDashboard();
    EventSetTimer(MathMax(1, InpRefreshSeconds));
@@ -628,6 +703,17 @@ int OnCalculate(const int rates_total,
    if(prev_calculated == 0 || (current_ms - g_last_render_ms >= 250))
      {
       g_last_render_ms = current_ms;
+
+      int max_rows = MathMax(1, InpMaxSymbols);
+      bool mw_changed     = (InpSymbols == "" && max_rows > 1 && SymbolsTotal(true) != g_last_mw_total);
+      bool widget_changed = (InpSymbols == "" && max_rows == 1 && g_active_sym != _Symbol);
+
+      if(mw_changed || widget_changed)
+        {
+         ObjectsDeleteAll(0, g_prefix);
+         ParseSymbols();
+        }
+
       RenderDashboard();
      }
    return rates_total;
@@ -653,24 +739,31 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
    if(StringFind(sparam, g_prefix) != 0)
       return;
 
-   ObjectSetInteger(0, sparam, OBJPROP_STATE, false);
+   string target_symbol = "";
 
-   if(StringFind(sparam, "_SymBtn_") != -1)
+   if(StringFind(sparam, g_prefix + "B__SymBtn_") == 0)
      {
-      string symbol = ObjectGetString(0, sparam, OBJPROP_TEXT);
-      if(symbol != "" && symbol != NULL && symbol != _Symbol)
-        {
-         ChartSetSymbolPeriod(0, symbol, _Period);
-        }
-      else
-        {
-         ChartRedraw(0);
-        }
+      ObjectSetInteger(0, sparam, OBJPROP_STATE, false);
+      target_symbol = ObjectGetString(0, sparam, OBJPROP_TEXT);
      }
    else
-     {
+      if(StringFind(sparam, g_prefix + "S__SymBtn_") == 0)
+        {
+         string sym_suffix = StringSubstr(sparam, StringLen(g_prefix + "S_"));
+         string btn_name   = g_prefix + "B_" + sym_suffix;
+         ObjectSetInteger(0, btn_name, OBJPROP_STATE, false);
+         target_symbol = ObjectGetString(0, btn_name, OBJPROP_TEXT);
+        }
+      else
+         if(StringFind(sparam, g_prefix + "B_") == 0)
+           {
+            ObjectSetInteger(0, sparam, OBJPROP_STATE, false);
+           }
+
+   if(target_symbol != "" && target_symbol != NULL && target_symbol != _Symbol)
+      ChartSetSymbolPeriod(0, target_symbol, _Period);
+   else
       ChartRedraw(0);
-     }
   }
 //+------------------------------------------------------------------+
 //+------------------------------------------------------------------+
