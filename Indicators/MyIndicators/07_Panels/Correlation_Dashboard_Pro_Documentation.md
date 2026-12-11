@@ -1,41 +1,42 @@
-# Correlation Dashboard Pro (v1.10)
+# Correlation Dashboard Pro (v2.00)
 
-## Institutional Multi-Asset Cross-Asset Pearson Correlation Scanner
+## Institutional 4-Corner Multi-Asset Cross-Asset Correlation Scanner & Widget
 
-**Enterprise Ultra Edition — Single-Pass Benchmark, Overlap/Bridge/Hold Sync & 1-Click Chart Switcher for MetaTrader 5*
+**Enterprise UI Edition — Single-Pass Benchmark, Overlap/Bridge/Hold Sync, Group Title Headers & 1-Row Widget Mode for MetaTrader 5*
 
 ---
 
 ## 1. Executive Summary & Clean-Slate Architecture
 
-**Correlation Dashboard Pro (v1.10)** is the multi-asset tabularized companion to **Correlation Widget Pro**, anchored to the top-left chart corner (`CORNER_LEFT_UPPER`). Presenting a clean 3-column layout (`Symbol (TF) | Bench (Sync) | Corr (Period Data)`), it scans an entire watchlist of heterogeneous instruments (`US500`, `USTEC`, `DE40`, `NVDA`, `SAP`, `XAUUSD`, `VIX`, `BTCUSD`, FX pairs) simultaneously against any user-selected benchmark (`InpBenchmarkSym`).
+**Correlation Dashboard Pro (v2.00)** is the unified multi-asset rolling Pearson correlation ($r \in [-1.0, +1.0]$) scanner and on-chart telemetry HUD of the Professional MQL5 Suite. Presenting a clean 3-column layout (`Symbol (TF) | Bench (Sync) | Corr (Period Data)`), it monitors heterogeneous watchlists (`US500`, `USTEC`, `DE40`, `NVDA`, `SAP`, `XAUUSD`, `VIX`, `BTCUSD`, FX pairs) simultaneously against any selected benchmark (`InpBenchmarkSym`).
 
-To guarantee fast, lag-free scanning across asynchronous trading schedules without zero-padding bias, `PrepareBenchmarkHistory()` acquires the shared benchmark history **strictly once per render cycle**, and `ComputeSymbolCorrelation()` aligns each target symbol individually using `Overlap`, `Bridge`, or `Time-Hold` session gating:
+Upgraded in **v2.00** to unify our Dashboard and Widget standards into one maintainable codebase, it preserves the **Single-Pass Benchmark + Per-Row Observation Sync Architecture** (`Overlap`, `Bridge`, `Hold`) while introducing **4-corner anchoring**, an optional **Group Title Header Bar** (`InpShowTitleHeader`) for separating asset groups across independent panels, full **column/row sizing controls**, seamless border-matched flat buttons (`OBJPROP_BORDER_COLOR = bg_color`) shielded against DirectX bleed, and **Single-Row Active Chart Widget Mode** when `InpMaxSymbols = 1` with empty `InpSymbols`:
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────┐
 │            CORRELATION DASHBOARD PRO ARCHITECTURAL OVERVIEW            │
 ├────────────────────────────────────────────────────────────────────────┤
-│ 1. Single-Pass Benchmark      • Fetches InpBenchmarkSym once per cycle │
-│    (Extended 6x Lookback)       covering 24h vs 6.5h cash equities     │
+│ 1. Dual Mode (Dash / Widget)  • InpMaxSymbols > 1: Multi-Asset Scanner │
+│                               • InpMaxSymbols = 1 & Empty CSV: Active  │
+│                                 Chart Symbol Widget (_Symbol lock)     │
 ├────────────────────────────────────────────────────────────────────────┤
-│ 2. 3-Mode Session Sync        • CORR_SYNC_ACTIVE_OVERLAP (No-Gap Pure) │
-│    (Per-Row Alignment)        • CORR_SYNC_COMMON_BRIDGE / TIME_HOLD    │
+│ 2. Single-Pass Benchmark      • Fetches InpBenchmarkSym once per cycle │
+│    & 3-Mode Session Sync        + Overlap / Bridge / Hold per-row sync │
 ├────────────────────────────────────────────────────────────────────────┤
-│ 3. 1-Click Chart Switcher     • _SymBtn_<sym> triggers instant         │
-│    (OnChartEvent)               ChartSetSymbolPeriod(0, sym, _Period)  │
+│ 3. Optional Group Title Bar   • Full-width TitleHeader above Column    │
+│    & Multi-Instance ID          Headers; isolated via CDW_<Chart>_<ID> │
 ├────────────────────────────────────────────────────────────────────────┤
-│ 4. DirectX Anti-Bleed Shields • OBJ_RECTANGLE_LABEL (Z-Order 99) behind│
-│                                 every BORDER_FLAT OBJ_BUTTON (Z=100)   │
+│ 4. 4-Corner Exact Geometry    • Supports Top-Left, Bottom-Left,        │
+│    & Full Sizing Controls       Top-Right & Bottom-Right + Width/Height│
 ├────────────────────────────────────────────────────────────────────────┤
-│ 5. 250 ms Throttle & Isolation• Multi-instance CDW_<ChartID>_<TF>_     │
-│                                 <Bench>_<InstanceID>_ namespace        │
+│ 5. Seamless DirectX Shields   • OBJ_RECTANGLE_LABEL (Z=99) behind      │
+│    & 1-Click Chart Switching    BORDER_FLAT OBJ_BUTTON (Z=100)         │
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## 2. Mathematical Foundations: Single-Pass Benchmark & Async Row Correlation
+## 2. Mathematical Foundations & 4-Corner Coordinate Geometry
 
 ```text
    SINGLE-PASS SHARED BENCHMARK (Fetched 1x per Cycle)
@@ -50,23 +51,35 @@ To guarantee fast, lag-free scanning across asynchronous trading schedules witho
    r = Clamp( Sxy / sqrt(Sxx * Syy), -1.0, +1.0 )
 ```
 
-### 2.1. Shared Benchmark & Active Session Gate
+### 2.1. Shared Benchmark, Active Session Gate & Clamped Pearson $r$
 
-In each render cycle, `PrepareBenchmarkHistory()` verifies benchmark readiness and pulls up to `MathMax(InpCorrPeriod * 6 + 100, 600)` candles for `InpBenchmarkSym`. For each target row symbol $s$, `ComputeSymbolCorrelation()` fetches `MathMax(InpCorrPeriod * 3 + 60, 250)` target bars, evaluates up to `eval_end` (`sym_copied - 1` for `LIVE`, `sym_copied - 2` for `CLOSED`), and gates each timestamp $t$ via:
+In each render cycle, `PrepareBenchmarkHistory()` pulls up to `MathMax(InpCorrPeriod * 6 + 100, 600)` candles for `InpBenchmarkSym` once. Each row symbol fetches `MathMax(InpCorrPeriod * 3 + 60, 250)` bars, evaluates up to `eval_end` (`LIVE` or `CLOSED`), and gates timestamps via $\text{bench\_active} = (t \ge b_{\text{time}} \;\land\; (t - b_{\text{time}}) < \text{tf\_sec})$:
 
-$$\text{bench\_active} = \left(t \ge b_{\text{time}} \;\land\; (t - b_{\text{time}}) < \text{tf\_sec}\right)$$
+- **`CORR_SYNC_ACTIVE_OVERLAP`:** Pure overlapping bars excluding overnight gaps; closed equities cleanly retain their last active reading.
+- **`CORR_SYNC_COMMON_BRIDGE`:** Equal-span bridge returns across closed hours.
+- **`CORR_SYNC_TIME_HOLD`:** Standard hold for `D1` charts and 24/7 or 23/5 watchlists.
 
-- **`CORR_SYNC_ACTIVE_OVERLAP` (Default):** In `CA_CORR_LOG_RETURNS` mode, records return pairs strictly when `bench_active == true` and $\Delta t \le \text{max\_gap\_sec}$ (`1.5 * tf_sec` intraday; unconstrained on `D1+`). In `CA_CORR_RAW_PRICE` mode, records prices strictly on active bars. Closed-market stocks retain their final active session reading cleanly.
-- **`CORR_SYNC_COMMON_BRIDGE`:** Records equal-span bridge returns from the previous common active point across overnight closures.
-- **`CORR_SYNC_TIME_HOLD`:** Records every chart bar, holding the prior benchmark price during closed gaps (`D1` charts and 24/7 or 23/5 watchlists).
-
-### 2.2. Clamped Two-Pass Pearson Correlation
-
-From the latest $N = \text{InpCorrPeriod}$ paired observations (`g_obs_x[]`, `g_obs_y[]`), multiplied by `-1.0` on $X$ when `InpInvertBench = true`:
+From the resulting valid paired observations (`CA_CORR_LOG_RETURNS` or `CA_CORR_RAW_PRICE`, multiplied by `-1.0` on $X$ when `InpInvertBench = true`):
 
 $$r_s = \max\left(-1.0,\; \min\left(+1.0,\; \frac{S_{xy, s}}{\sqrt{S_{xx, s} \cdot S_{yy, s}}}\right)\right)$$
 
-Whenever $S_{xx, s} \le 1.0 \times 10^{-16}$ or $S_{yy, s} \le 1.0 \times 10^{-16}$, division is skipped and `EMPTY_VALUE` (`"Sync..."`) is displayed cleanly.
+emitting `EMPTY_VALUE` (`"Sync..."`) whenever $S_{xx, s} \le 1.0 \times 10^{-16}$ or $S_{yy, s} \le 1.0 \times 10^{-16}$.
+
+### 2.2. Exact 4-Corner Coordinate Equations
+
+Let $W_{\text{sym}} = \text{InpColSymWidth}$, $W_b = \text{InpColBenchWidth}$, $W_c = \text{InpColCorrWidth}$, $H = \text{InpRowHeight}$, $G = \text{InpGap}$, $\text{step}_y = H + G$, and $\text{total\_w} = W_{\text{sym}} + W_b + W_c + 2 G$:
+
+- **Horizontal Column Offsets ($x_{\text{sym}}, x_b, x_c$):**
+  - **Left Corners (`CDW_TOP_LEFT`, `CDW_BOTTOM_LEFT`):**
+    $$x_{\text{sym}} = X, \qquad x_b = X + W_{\text{sym}} + G, \qquad x_c = X + W_{\text{sym}} + W_b + 2G$$
+  - **Right Corners (`CDW_TOP_RIGHT`, `CDW_BOTTOM_RIGHT`):**
+    $$x_{\text{sym}} = X + \text{total\_w}, \qquad x_b = X + W_c + G + W_b, \qquad x_c = X + W_c$$
+
+- **Vertical Row Offsets ($y$):**
+  - **Top Corners (`CDW_TOP_LEFT`, `CDW_TOP_RIGHT`):**
+    `title_y = Y`, `col_hdr_y = InpShowTitleHeader ? (Y + step_y) : Y`, `row_y(r) = col_hdr_y + (r + 1) * step_y`.
+  - **Bottom Corners (`CDW_BOTTOM_LEFT`, `CDW_BOTTOM_RIGHT`):**
+    `row_y(r) = Y + (N - 1 - r) * step_y`, `col_hdr_y = Y + N * step_y`, `title_y = Y + (N + 1) * step_y`.
 
 ---
 
@@ -85,28 +98,24 @@ Let $L_{\text{strong}} = \text{InpStrongLevel}$ (default `0.70`) and $L_{\text{w
 | **Strong Negative** | $r \le -L_{\text{strong}}$ | `clrCrimson` | `clrWhite` | Strong negative / mirror inversion |
 | **Synchronizing** | `EMPTY_VALUE` | `clrWhite` | `clrSilver` | Displays `"Sync..."` while symbol history loads |
 
-*(Active chart symbol buttons are highlighted using `InpActiveSymBG` (`clrSteelBlue`) and `InpActiveSymText` (`clrWhite`); inactive symbol and benchmark cells use `InpSymBG` (`clrLightGray`) and `InpSymText` (`clrBlack`).)*
+### 3.2. Watchlist, Widget & Anchor Modes
 
-### 3.2. Watchlist, Sync & Data Modes
-
-| Setting | Mode | Operational Behavior |
+| Setting | Condition / Option | Operational Behavior |
 | :--- | :--- | :--- |
-| `InpSymbols` | Empty string (`""`) | Automatically populates rows from active MT5 Market Watch symbols up to `InpMaxSymbols`. |
-| `InpSymbols` | Non-empty CSV list | Scans the specified comma-separated symbols (`"USTEC,DE40,NVDA,SAP,BTCUSD,VIX"`). |
-| `InpSyncMode` | `CORR_SYNC_ACTIVE_OVERLAP` | Intraday pure overlap excluding overnight gaps (header shows `Bench (Overlap)`). |
-| `InpSyncMode` | `CORR_SYNC_COMMON_BRIDGE` | Equal-span bridge returns across closed hours (header shows `Bench (Bridge)`). |
-| `InpSyncMode` | `CORR_SYNC_TIME_HOLD` | Standard hold for `D1` charts and 24/7 or 23/5 watchlists (header shows `Bench (Hold)`). |
-| `InpDataMode` | `CA_CORR_LOG_RETURNS` / `RAW_PRICE` | Computes correlation on log-returns (`Ret`) or active closing prices (`Price`). |
-| `InpEvalBar` | `CORR_DASH_BAR_LIVE` / `CLOSED` | Evaluates live forming candle vs last finalized closed candle (`[C]` tag). |
+| `InpSymbols` | Non-empty CSV (`"USTEC,DE40,..."`) | Validates `SYMBOL_EXIST`, enables via `SymbolSelect()`, displays up to `InpMaxSymbols`. |
+| `InpSymbols` | Empty (`""`) and `InpMaxSymbols == 1` | **Widget Mode:** Automatically locks to `_Symbol` and updates dynamically upon chart switches. |
+| `InpSymbols` | Empty (`""`) and `InpMaxSymbols > 1` | **Market Watch Mode:** Displays active Market Watch symbols and auto-syncs additions/removals. |
+| `InpShowTitleHeader` | `true` / `false` | Renders optional full-width `InpTitleText` group header bar above column headers. |
+| `InpAnchorCorner` | `CDW_TOP_LEFT`, `BOTTOM_LEFT`, `TOP_RIGHT`, `BOTTOM_RIGHT` | Anchors panel cleanly to any chart corner with consistent left-to-right columns. |
 
 ---
 
 ## 4. Synchronization, Throttling & 1-Click Switching Protocol
 
-1. **Dynamic Watchlist Discovery (`ParseSymbols`):** When `InpSymbols` is left empty, reads `SymbolsTotal(true)` directly so broker-specific suffixes require zero manual configuration. When a CSV list is supplied, missing symbols are skipped gracefully with a Journal notice.
-2. **250 ms DirectX Throttling & Reentrancy Guard:** `OnCalculate()` throttles `RenderDashboard()` to at most once every `250 ms` via `GetTickCount64()`, while `g_updating` prevents reentrant overlap. `OnTimer()` ensures continuous synchronization across off-hours and asynchronous broker downloads.
-3. **1-Click Chart Switching (`OnChartEvent`):** Clicking any symbol button (`_SymBtn_<sym>`) resets button state immediately and calls `ChartSetSymbolPeriod(0, symbol, _Period)`, switching the chart while preserving the active timeframe.
-4. **Clean Exit & Multi-Instance Isolation:** `OnDeinit()` kills the timer and runs `ObjectsDeleteAll(0, g_prefix); ChartRedraw(0);`, removing strictly the objects belonging to that `ChartID / Timeframe / Benchmark / InstanceID` dashboard.
+1. **Dynamic Watchlist & Widget Auto-Sync:** `ParseSymbols()` handles CSV lists, Market Watch scanning, and Single-Row Active Chart locking seamlessly, while `OnCalculate()` detects Market Watch count shifts and active-symbol widget switches in real time.
+2. **250 ms DirectX Throttling & Reentrancy Guard:** `OnCalculate()` throttles `RenderDashboard()` to at most once every `250 ms` via `GetTickCount64()`, while `g_updating` prevents overlapping redraws. `OnTimer()` ensures continuous synchronization across off-hours and initial downloads.
+3. **Dual-Layer 1-Click Chart Switching (`OnChartEvent`):** Clicking either `B__SymBtn_<sym>` (`Z = 100`) or `S__SymBtn_<sym>` (`Z = 99`) resets `OBJPROP_STATE = false` immediately and invokes `ChartSetSymbolPeriod(0, target_symbol, _Period)`. Clicking non-switcher cells resets button state cleanly without altering the chart.
+4. **Clean Exit & Multi-Instance Isolation:** Every object sets `OBJPROP_HIDDEN = true` and `OBJPROP_SELECTABLE = false`. `OnDeinit()` kills the timer and deletes strictly objects prefixed by `CDW_<ChartID>_<EnumToString(CalcTimeframe)>_<BenchmarkSym>_<InstanceID>_`.
 
 ---
 
@@ -114,27 +123,31 @@ Let $L_{\text{strong}} = \text{InpStrongLevel}$ (default `0.70`) and $L_{\text{w
 
 ### === Asset Selection & Timeframe Settings ===
 
-- **`InpSymbols`** (*default: `""`*): Comma-separated target symbols; leave empty to scan MT5 Market Watch automatically.
-- **`InpMaxSymbols`** (*default: `15`*): Maximum number of asset rows rendered (minimum: `1`).
-- **`InpTimeframe`** (*default: `PERIOD_CURRENT`*): Evaluation timeframe (`PERIOD_CURRENT` or higher HTF `PERIOD_M1` through `PERIOD_MN1`).
+- **`InpSymbols`** (*default: `""`*): Comma-separated target symbols; leave empty to scan Market Watch (or lock to `_Symbol` when `InpMaxSymbols == 1`).
+- **`InpMaxSymbols`** (*default: `15`*): Maximum displayed rows (`1` activates Widget mode when `InpSymbols` is empty).
+- **`InpTimeframe`** (*default: `PERIOD_CURRENT`*): Evaluation timeframe (`PERIOD_CURRENT` or higher HTF).
 - **`InpEvalBar`** (*default: `CORR_DASH_BAR_LIVE`*): Selects `CORR_DASH_BAR_LIVE` or `CORR_DASH_BAR_CLOSED`.
 - **`InpRefreshSeconds`** (*default: `2`*): Background `OnTimer` refresh interval in seconds (minimum: `1`).
-- **`InpInstanceID`** (*default: `1`*): Unique integer identifier allowing multiple dashboards (e.g., `M15` and `D1`, or `US500` and `BTCUSD`) side-by-side.
+- **`InpInstanceID`** (*default: `1`*): Unique integer identifier allowing multiple categorized panels on the same chart.
 
 ### === Benchmark & Correlation Settings ===
 
-- **`InpBenchmarkSym`** (*default: `"US500"`*): Any valid broker symbol used as benchmark (e.g., `"US500"`, `"USTEC"`, `"VIX"`, `"BTCUSD"`).
+- **`InpBenchmarkSym`** (*default: `"US500"`*): Any valid broker benchmark symbol (`"US500"`, `"USTEC"`, `"VIX"`, `"BTCUSD"`).
 - **`InpCorrPeriod`** (*default: `20`*): Rolling observation window (minimum: `3`).
 - **`InpSyncMode`** (*default: `CORR_SYNC_ACTIVE_OVERLAP`*): Selects `CORR_SYNC_ACTIVE_OVERLAP`, `CORR_SYNC_COMMON_BRIDGE`, or `CORR_SYNC_TIME_HOLD`.
 - **`InpDataMode`** (*default: `CA_CORR_LOG_RETURNS`*): Selects `CA_CORR_LOG_RETURNS` or `CA_CORR_RAW_PRICE`.
-- **`InpInvertBench`** (*default: `false`*): Multiplies benchmark series by `-1.0` (`(Inv)` label appended in Bench column).
+- **`InpInvertBench`** (*default: `false`*): Multiplies benchmark series by `-1.0` (`(Inv)` tag appended in Bench column).
 
-### === Thresholds, Placement & Visuals (Pixels) ===
+### === Thresholds, Placement & Sizing (Pixels) ===
 
-- **`InpStrongLevel`** (*default: `0.70`*) / **`InpWeakLevel`** (*default: `0.30`*): Correlation zone thresholds (`0.0 <= Weak <= Strong <= 1.0`).
-- **`InpTableX`** (*default: `20`*) / **`InpTableY`** (*default: `50`*): Top-left pixel offset (`CORNER_LEFT_UPPER`, rows expand downward).
-- **`InpFontSize`** (*default: `9`*): `Trebuchet MS` font size.
-- **`InpHeaderBG`**, **`InpHeaderText`**, **`InpActiveSymBG`**, **`InpActiveSymText`**, **`InpSymBG`**, **`InpSymText`**, **`InpColorNeutralBG`**, **`InpColorNeutralTx`**, **`InpColorPosNorm`**, **`InpColorPosStrong`**, **`InpColorNegNorm`**, **`InpColorNegHigh`**: Complete color customization for headers, active/inactive symbol buttons, benchmark cells, and 5-zone correlation cells.
+- **`InpStrongLevel`** (`0.70`), **`InpWeakLevel`** (`0.30`).
+- **`InpAnchorCorner`** (*default: `CDW_TOP_LEFT`*): Selects `CDW_TOP_LEFT`, `CDW_BOTTOM_LEFT`, `CDW_TOP_RIGHT`, or `CDW_BOTTOM_RIGHT`.
+- **`InpTableX`** (`20`) / **`InpTableY`** (`50`), **`InpColSymWidth`** (`110`), **`InpColBenchWidth`** (`120`), **`InpColCorrWidth`** (`105`), **`InpRowHeight`** (`22`), **`InpGap`** (`2`), **`InpFontSize`** (`9`).
+- **`InpShowTitleHeader`** (*default: `false`*) / **`InpTitleText`** (*default: `"Correlation Group"`*): Enables and titles the optional group header bar above the column headers.
+
+### === Visual Theme Colors ===
+
+- **`InpTitleBG`** (`clrMidnightBlue`), **`InpTitleTextCol`** (`clrWhite`), **`InpHeaderBG`** (`clrDarkSlateGray`), **`InpHeaderText`** (`clrWhite`), **`InpActiveSymBG`** (`clrSteelBlue`), **`InpActiveSymText`** (`clrWhite`), **`InpSymBG`** (`clrLightGray`), **`InpSymText`** (`clrBlack`), **`InpColorNeutralBG`**, **`InpColorNeutralTx`**, **`InpColorPosNorm`**, **`InpColorPosStrong`**, **`InpColorNegNorm`**, **`InpColorNegHigh`**.
 
 ---
 
@@ -144,30 +157,32 @@ Let $L_{\text{strong}} = \text{InpStrongLevel}$ (default `0.70`) and $L_{\text{w
 ┌────────────────────────────────────────────────────────────────────────┐
 │                  CORRELATION DASHBOARD PRO PLAYBOOKS                   │
 ├────────────────────────────────────────────────────────────────────────┤
-│ 1. Risk-On / Risk-Off Radar: Scan indices, AUDUSD, XAUUSD & VIX vs     │
-│                              US500 to verify unified macro regime.     │
-│ 2. Concentration Avoidance:  Avoid stacking positions across Blue rows │
-│                              (|r| >= 0.70) carrying identical risk.    │
-│ 3. Uncorrelated Hunting:     Click White/Gray rows (-0.30 < r < +0.30) │
-│                              to find independent diversification plays.│
-│ 4. Side-by-Side Timeframes:  Attach M15 (X=20, ID=1) beside D1 (X=380, │
-│                              ID=2) to compare intraday vs daily sync.  │
+│ 1. Categorized Multi-Panels:  Run Instance 1 ("Indices", Top-Left) +   │
+│                               Instance 2 ("FX Majors", Top-Right).     │
+│ 2. 1-Row Chart Widget Mode:   Set InpSymbols="", InpMaxSymbols=1,      │
+│                               CDW_BOTTOM_LEFT for single-chart HUD.    │
+│ 3. Concentration Avoidance:   Avoid stacking positions across Blue rows│
+│                               (|r| >= 0.70) carrying identical risk.   │
+│ 4. Uncorrelated Hunting:      Click White/Gray rows (-0.30 < r < +0.30)│
+│                               to find independent diversification plays│
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
-### 6.1. Playbook 1: Macro Risk-On / Risk-Off Regime Scanner
+### 6.1. Playbook 1: Categorized Asset-Group Scanners (`InpShowTitleHeader = true`)
 
-- **Setup:** Attach on `USTEC` or `US500` with Market Watch symbols (`US500, USTEC, DE40, AUDUSD, USDJPY, XAUUSD, VIX, BTCUSD`), `InpBenchmarkSym = "US500"`, `InpSyncMode = CORR_SYNC_ACTIVE_OVERLAP`.
-- **Logic:** Instantly inspect whether risk assets (`USTEC`, `DE40`, `AUDUSD`, `ETHUSD`) are moving in tight positive lockstep (`clrDodgerBlue` `>= +0.70`) while `VIX` prints strong negative mirror correlation (`clrCrimson` `<= -0.70`).
+- **Setup:**
+  - Instance 1: `InpSymbols = "USTEC,DE40,NVDA,SAP,XAUUSD"`, `InpBenchmarkSym = "US500"`, `InpShowTitleHeader = true`, `InpTitleText = "Risk Assets vs US500"`, `InpAnchorCorner = CDW_TOP_LEFT`, `InpInstanceID = 1`.
+  - Instance 2: `InpSymbols = "ETHUSD,SOLUSD,ADAUSD,SUIUSD"`, `InpBenchmarkSym = "BTCUSD"`, `InpSyncMode = CORR_SYNC_TIME_HOLD`, `InpShowTitleHeader = true`, `InpTitleText = "Altcoins vs BTC"`, `InpAnchorCorner = CDW_TOP_RIGHT`, `InpInstanceID = 2`.
+- **Logic:** Separates completely different asset classes and benchmarks onto titled panels on one chart.
 
-### 6.2. Playbook 2: Portfolio Diversification & Uncorrelated Asset Selection
+### 6.2. Playbook 2: Single-Row Active Chart Widget (`InpMaxSymbols = 1`)
 
-- **Logic:** When seeking an independent trade that won’t be whipsawed by an upcoming US equity index news release, scan vertically for White/Gray rows (`-0.30 < r < +0.30`) and click `_SymBtn_` to jump straight to that chart.
+- **Setup:** Set `InpSymbols = ""`, `InpMaxSymbols = 1`, `InpAnchorCorner = CDW_BOTTOM_LEFT`, `InpTableY = 30`.
+- **Logic:** Automatically locks to `_Symbol` and updates whenever you switch charts—eliminating the need to maintain a separate correlation widget indicator.
 
-### 6.3. Playbook 3: Side-by-Side Intraday vs. Daily Comparison
+### 6.3. Playbook 3: Portfolio Diversification & Uncorrelated Asset Selection
 
-- **Setup:** Attach Instance 1 (`InpTimeframe = PERIOD_M15`, `InpTableX = 20`, `InpInstanceID = 1`) and Instance 2 (`InpTimeframe = PERIOD_D1`, `InpSyncMode = CORR_SYNC_TIME_HOLD`, `InpTableX = 375`, `InpInstanceID = 2`) on the same anchor chart.
-- **Logic:** Cleanly separates tactical intraday correlation from structural daily correlation without crowding a single table.
+- **Logic:** When seeking an independent trade that won’t be whipsawed by US equity index macro news, scan vertically for White/Gray rows (`-0.30 < r < +0.30`) and click `_SymBtn_` to jump straight to that chart.
 
 > **Risk & Testing Disclaimer:** This dashboard scanner renders statistical Pearson correlation telemetry across asynchronous time series strictly for analytical and research purposes. It does not guarantee profitability or risk-free trading. All trading decisions, portfolio allocations, and automated systems guided by these metrics require thorough out-of-sample validation and forward testing; historical backtest results do not guarantee future performance.
 
@@ -182,22 +197,23 @@ Because **Correlation Dashboard Pro** is a pure chart interface (`#property indi
 All objects share the instance-isolated prefix:
 `CDW_<ChartID>_<EnumToString(CalcTimeframe)>_<BenchmarkSym>_<InstanceID>_`
 
-| Cell Role | Raster Shield (`Z=99`, `OBJ_RECTANGLE_LABEL`) | Foreground Button (`Z=100`, `OBJ_BUTTON`) | Coordinates `(X, Y, W, H)` |
-| :--- | :--- | :--- | :--- |
-| **Header: Symbol** | `<prefix>S_H_Sym` | `<prefix>B_H_Sym` | `(X, Y, 110, 22)` |
-| **Header: Bench** | `<prefix>S_H_Bench` | `<prefix>B_H_Bench` | `(X + 112, Y, 120, 22)` |
-| **Header: Corr** | `<prefix>S_H_Corr` | `<prefix>B_H_Corr` | `(X + 234, Y, 105, 22)` |
-| **Row `r`: Switcher** | `<prefix>S__SymBtn_<sym>` | `<prefix>B__SymBtn_<sym>` | `(X, Y + 24 + 24*r, 110, 22)` |
-| **Row `r`: Bench** | `<prefix>S_Bench_<sym>` | `<prefix>B_Bench_<sym>` | `(X + 112, Y + 24 + 24*r, 120, 22)` |
-| **Row `r`: Corr** | `<prefix>S_Corr_<sym>` | `<prefix>B_Corr_<sym>` | `(X + 234, Y + 24 + 24*r, 105, 22)` |
+| Cell Role | Raster Shield (`Z=99`, `OBJ_RECTANGLE_LABEL`) | Foreground Button (`Z=100`, `OBJ_BUTTON`) | Width |
+| :--- | :--- | :--- | :---: |
+| **Optional Group Title** | `<prefix>S_TitleHeader` | `<prefix>B_TitleHeader` | `total_w` |
+| **Header: Symbol** | `<prefix>S_H_Sym` | `<prefix>B_H_Sym` | `InpColSymWidth` |
+| **Header: Bench** | `<prefix>S_H_Bench` | `<prefix>B_H_Bench` | `InpColBenchWidth` |
+| **Header: Corr** | `<prefix>S_H_Corr` | `<prefix>B_H_Corr` | `InpColCorrWidth` |
+| **Row `r`: Switcher** | `<prefix>S__SymBtn_<sym>` | `<prefix>B__SymBtn_<sym>` | `InpColSymWidth` |
+| **Row `r`: Bench** | `<prefix>S_Bench_<sym>` | `<prefix>B_Bench_<sym>` | `InpColBenchWidth` |
+| **Row `r`: Corr** | `<prefix>S_Corr_<sym>` | `<prefix>B_Corr_<sym>` | `InpColCorrWidth` |
 
 ### Programmatic Attachment Snippet (MQL5)
 
 ```mql5
-//--- Example: Attach Correlation Dashboard Pro to the active chart window
+//--- Example: Attach a Bottom-Left 1-Row Active Chart Correlation Widget
 int dash_handle = iCustom(_Symbol, _Period, "Correlation_Dashboard_Pro",
-                          "",                        // InpSymbols (Empty = Market Watch)
-                          15,                        // InpMaxSymbols
+                          "",                        // InpSymbols (Empty + Max=1 -> Active Chart)
+                          1,                         // InpMaxSymbols
                           PERIOD_CURRENT,            // InpTimeframe
                           CORR_DASH_BAR_LIVE,        // InpEvalBar
                           2,                         // InpRefreshSeconds
@@ -207,7 +223,7 @@ int dash_handle = iCustom(_Symbol, _Period, "Correlation_Dashboard_Pro",
                           CORR_SYNC_ACTIVE_OVERLAP,  // InpSyncMode
                           CA_CORR_LOG_RETURNS,       // InpDataMode
                           false                      // InpInvertBench
-                          // ... visual parameters fall back to defaults
+                          // ... sizing & visual parameters fall back to defaults
                          );
 
 if(dash_handle != INVALID_HANDLE)
