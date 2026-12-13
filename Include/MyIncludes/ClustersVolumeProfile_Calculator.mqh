@@ -1,11 +1,13 @@
 //+------------------------------------------------------------------+
-//|                                ClustersVolumeProfile_Calculator.mqh |
+//|                               ClustersVolumeProfile_Calculator.mqh |
 //|        Headless Pure Math Engine for Volume-Weighted K-Means      |
 //|               Clustering and Multi-Regime Volume Profiles         |
+//|      VERSION 2.20: DBL_MAX Bounds, 2048 Capacity Reserves &      |
+//|                    100% Backward Compatible Enterprise Engine     |
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "2.10" // Enterprise: Added Heikin Ashi & Extended 100-Iteration Scaling
+#property version     "2.20"
 #property description "Mathematical engine for K-Means Regime Clustering with Heikin Ashi & Multi-Price Support."
 
 #ifndef CLUSTERS_VOLUME_PROFILE_CALCULATOR_MQH
@@ -43,7 +45,7 @@ struct SClusterData
 class CClustersVolumeProfile_Calculator
   {
 private:
-   // Persistent Calculation Arrays (Pre-allocated to eliminate heap-thrashing)
+   // Persistent Calculation Arrays (Instance-Scoped, Chronological)
    double                    m_price[];
    double                    m_vols[];
    double                    m_highs[];
@@ -79,7 +81,7 @@ public:
                      CClustersVolumeProfile_Calculator(void);
                     ~CClustersVolumeProfile_Calculator(void);
 
-   // Core Mathematical Execution Method
+   // Core Mathematical Execution Method (100% Backward Compatible Signature)
    bool                      Execute(const int rates_total,
                                      const int lookback,
                                      const int clusters_k,
@@ -95,7 +97,7 @@ public:
                                      const long &volume[]);
 
    // Accessor Methods
-   int                       GetClusterCount(void) const { return m_active_cluster_count; }
+   int                       GetClusterCount(void)      const { return m_active_cluster_count; }
    int                       GetLookbackProcessed(void) const { return m_lookback_processed; }
    int                       GetBarAssignment(const int bar_idx) const; // 0 = newest bar in window
    double                    GetBarPrice(const int bar_idx) const;
@@ -169,17 +171,16 @@ bool CClustersVolumeProfile_Calculator::PrepareSourceData(const int n,
      {
       if(ArraySize(m_ha_open) != rates_total)
         {
-         ArrayResize(m_ha_open,  rates_total);
-         ArrayResize(m_ha_high,  rates_total);
-         ArrayResize(m_ha_low,   rates_total);
-         ArrayResize(m_ha_close, rates_total);
+         ArrayResize(m_ha_open,  rates_total, 2048);
+         ArrayResize(m_ha_high,  rates_total, 2048);
+         ArrayResize(m_ha_low,   rates_total, 2048);
+         ArrayResize(m_ha_close, rates_total, 2048);
          ArraySetAsSeries(m_ha_open,  false);
          ArraySetAsSeries(m_ha_high,  false);
          ArraySetAsSeries(m_ha_low,   false);
          ArraySetAsSeries(m_ha_close, false);
         }
 
-      // Compute full Heikin Ashi series
       m_ha_engine.Calculate(rates_total, 0, open, high, low, close,
                             m_ha_open, m_ha_high, m_ha_low, m_ha_close);
      }
@@ -189,7 +190,6 @@ bool CClustersVolumeProfile_Calculator::PrepareSourceData(const int n,
       int src_idx = rates_total - 1 - i;
       m_times[i]  = time[src_idx];
 
-      // Volume selection (Real volume priority, fallback to tick volume)
       double v = (volume[src_idx] > 0) ? (double)volume[src_idx] : (double)tick_volume[src_idx];
       m_vols[i] = (v <= 0.0) ? 1.0 : v;
 
@@ -213,7 +213,7 @@ bool CClustersVolumeProfile_Calculator::PrepareSourceData(const int n,
                m_price[i] = (m_ha_high[src_idx] + m_ha_low[src_idx]) * 0.5;
                break;
             case PRICE_HA_TYPICAL:
-               m_price[i] = (m_ha_high[src_idx] + m_ha_low[src_idx] + m_ha_close[src_idx]) * 0.333333333333;
+               m_price[i] = (m_ha_high[src_idx] + m_ha_low[src_idx] + m_ha_close[src_idx]) * 0.3333333333333333;
                break;
             case PRICE_HA_WEIGHTED:
                m_price[i] = (m_ha_high[src_idx] + m_ha_low[src_idx] + 2.0 * m_ha_close[src_idx]) * 0.25;
@@ -244,7 +244,7 @@ bool CClustersVolumeProfile_Calculator::PrepareSourceData(const int n,
                m_price[i] = (high[src_idx] + low[src_idx]) * 0.5;
                break;
             case PRICE_TYPICAL_STD:
-               m_price[i] = (high[src_idx] + low[src_idx] + close[src_idx]) * 0.333333333333;
+               m_price[i] = (high[src_idx] + low[src_idx] + close[src_idx]) * 0.3333333333333333;
                break;
             case PRICE_WEIGHTED_STD:
                m_price[i] = (high[src_idx] + low[src_idx] + 2.0 * close[src_idx]) * 0.25;
@@ -280,22 +280,22 @@ bool CClustersVolumeProfile_Calculator::Execute(const int rates_total,
    if(n < 10)
       return false;
 
-   int k = MathMin(MathMax(clusters_k, 2), 10);
-   int iterations = MathMin(MathMax(max_iterations, 5), 100); // Expanded up to 100
-   int rows = MathMax(vp_rows, 2);
+   int k          = MathMin(MathMax(clusters_k, 2), 10);
+   int iterations = MathMin(MathMax(max_iterations, 5), 100);
+   int rows       = MathMax(vp_rows, 2);
 
    m_lookback_processed   = n;
    m_active_cluster_count = k;
 
-// 1. Allocate Internal Work Buffers
+// 1. Allocate Internal Work Buffers with Capacity Reserves
    if(ArraySize(m_price) != n)
      {
-      ArrayResize(m_price,       n);
-      ArrayResize(m_vols,        n);
-      ArrayResize(m_highs,       n);
-      ArrayResize(m_lows,        n);
-      ArrayResize(m_times,       n);
-      ArrayResize(m_assignments, n);
+      ArrayResize(m_price,       n, 2048);
+      ArrayResize(m_vols,        n, 2048);
+      ArrayResize(m_highs,       n, 2048);
+      ArrayResize(m_lows,        n, 2048);
+      ArrayResize(m_times,       n, 2048);
+      ArrayResize(m_assignments, n, 2048);
      }
 
    if(ArraySize(m_centroids) != k)
@@ -315,8 +315,8 @@ bool CClustersVolumeProfile_Calculator::Execute(const int rates_total,
    if(!PrepareSourceData(n, rates_total, price_source, time, open, high, low, close, tick_volume, volume))
       return false;
 
-   double min_price =  1.0e10;
-   double max_price = -1.0e10;
+   double min_price =  DBL_MAX;
+   double max_price = -DBL_MAX;
    for(int i = 0; i < n; i++)
      {
       if(m_price[i] < min_price)
@@ -333,16 +333,18 @@ bool CClustersVolumeProfile_Calculator::Execute(const int rates_total,
    for(int j = 0; j < k; j++)
       m_centroids[j] = min_price + (double)(j + 1) * step;
 
-// 4. Volume-Weighted K-Means Clustering with Early Exit
+// 4. Volume-Weighted K-Means Clustering with Early Convergence Exit
+   ArrayInitialize(m_assignments, -1);
+
    for(int iter = 0; iter < iterations; iter++)
      {
       int assignment_changes = 0;
 
       for(int i = 0; i < n; i++)
         {
-         double p = m_price[i];
-         int best_k = 0;
-         double min_dist = 1.0e10;
+         double p       = m_price[i];
+         int    best_k  = 0;
+         double min_dist = DBL_MAX;
 
          for(int j = 0; j < k; j++)
            {
@@ -361,7 +363,6 @@ bool CClustersVolumeProfile_Calculator::Execute(const int rates_total,
            }
         }
 
-      // Early convergence: If no bars flipped clusters, terminate instantly!
       if(iter > 0 && assignment_changes == 0)
          break;
 
@@ -388,8 +389,8 @@ bool CClustersVolumeProfile_Calculator::Execute(const int rates_total,
       m_clusters[c_id].cluster_id     = c_id;
       m_clusters[c_id].centroid_price = m_centroids[c_id];
       m_clusters[c_id].member_count   = 0;
-      m_clusters[c_id].price_min      =  1.0e10;
-      m_clusters[c_id].price_max      = -1.0e10;
+      m_clusters[c_id].price_min      =  DBL_MAX;
+      m_clusters[c_id].price_max      = -DBL_MAX;
       m_clusters[c_id].total_volume   = 0.0;
       m_clusters[c_id].poc_price      = 0.0;
       m_clusters[c_id].poc_volume     = 0.0;
@@ -417,8 +418,8 @@ bool CClustersVolumeProfile_Calculator::Execute(const int rates_total,
       ArrayResize(m_clusters[c_id].bins, rows);
       ArrayInitialize(m_bin_vols, 0.0);
 
-      double c_min = m_clusters[c_id].price_min;
-      double c_max = m_clusters[c_id].price_max;
+      double c_min    = m_clusters[c_id].price_min;
+      double c_max    = m_clusters[c_id].price_max;
       double bin_size = (c_max - c_min) / (double)rows;
       if(bin_size <= 1.0e-9)
          bin_size = _Point;
@@ -427,16 +428,16 @@ bool CClustersVolumeProfile_Calculator::Execute(const int rates_total,
         {
          if(m_assignments[i] == c_id)
            {
-            double b_h = m_highs[i];
-            double b_l = m_lows[i];
-            double b_v = m_vols[i];
-            double wick_range = MathMax(b_h - b_l, _Point);
+            double b_h            = m_highs[i];
+            double b_l            = m_lows[i];
+            double b_v            = m_vols[i];
+            double wick_range     = MathMax(b_h - b_l, _Point);
             double inv_wick_range = 1.0 / wick_range;
 
             for(int b_idx = 0; b_idx < rows; b_idx++)
               {
-               double bin_b = c_min + (double)b_idx * bin_size;
-               double bin_t = bin_b + bin_size;
+               double bin_b       = c_min + (double)b_idx * bin_size;
+               double bin_t       = bin_b + bin_size;
                double intersect_l = MathMax(b_l, bin_b);
                double intersect_h = MathMin(b_h, bin_t);
 
@@ -447,7 +448,7 @@ bool CClustersVolumeProfile_Calculator::Execute(const int rates_total,
         }
 
       double max_bin_vol = 0.0;
-      int poc_idx = 0;
+      int    poc_idx     = 0;
 
       for(int b_idx = 0; b_idx < rows; b_idx++)
         {
@@ -485,8 +486,6 @@ int CClustersVolumeProfile_Calculator::GetBarAssignment(const int bar_idx) const
   }
 
 //+------------------------------------------------------------------+
-//|                                                                  |
-//+------------------------------------------------------------------+
 double CClustersVolumeProfile_Calculator::GetBarPrice(const int bar_idx) const
   {
    if(bar_idx >= 0 && bar_idx < m_lookback_processed)
@@ -495,8 +494,6 @@ double CClustersVolumeProfile_Calculator::GetBarPrice(const int bar_idx) const
   }
 
 //+------------------------------------------------------------------+
-//|                                                                  |
-//+------------------------------------------------------------------+
 datetime CClustersVolumeProfile_Calculator::GetBarTime(const int bar_idx) const
   {
    if(bar_idx >= 0 && bar_idx < m_lookback_processed)
@@ -504,8 +501,6 @@ datetime CClustersVolumeProfile_Calculator::GetBarTime(const int bar_idx) const
    return 0;
   }
 
-//+------------------------------------------------------------------+
-//|                                                                  |
 //+------------------------------------------------------------------+
 bool CClustersVolumeProfile_Calculator::GetClusterData(const int cluster_index, SClusterData &out_cluster) const
   {
