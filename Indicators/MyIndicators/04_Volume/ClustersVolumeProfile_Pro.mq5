@@ -3,7 +3,7 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "3.00" // Enterprise Edition: In-Place Zero-Flicker Upsert, Data Window POC Buffers & Multi-Instance Isolation
+#property version     "3.01" // Exposed POC Line Style & Width Inputs; Retained In-Code 10-Cluster Palette
 #property description "Clusters Volume Profile with Volume-Weighted K-Means Regime Segmentation."
 #property description "Features In-Place GUI Updates, Data Window Active Cluster/POC Buffers, HA Routing & MTF Fast-Path."
 
@@ -53,11 +53,13 @@ input int                       InpVPWidth        = 40;                     // M
 input int                       InpVPOffset       = 10;                     // VP Offset (Bars to the right of live bar)
 input bool                      InpShowDots       = true;                   // Highlight Price Dots on Bars
 input ENUM_DOT_SIZE             InpDotSize        = DOT_SMALL;              // Price Dot Size
-input bool                      InpShowPOCLine    = true;                   // Draw POC Dashed Ray Lines
+input bool                      InpShowPOCLine    = true;                   // Draw POC Horizontal Ray Lines
+input ENUM_LINE_STYLE           InpPOCLineStyle   = STYLE_DASH;             // POC Line Style
+input int                       InpPOCLineWidth   = 1;                      // POC Line Width
 input bool                      InpShowLabels     = true;                   // Display Volume Labels
 input bool                      InpLiveUpdate     = false;                  // Live-Tick Recalculation (false = On Bar Close)
 
-//--- Symmetrical 10-Color Institutional Palette
+//--- Symmetrical 10-Color Institutional Palette (In-Code Management)
 const color PALETTE[10] =
   {
    clrDodgerBlue,
@@ -185,8 +187,6 @@ void UpsertPOCLine(const int idx, const datetime t1, const datetime t2, const do
    if(ObjectFind(0, name) < 0)
      {
       ObjectCreate(0, name, OBJ_TREND, 0, t1, price, t2, price);
-      ObjectSetInteger(0, name, OBJPROP_STYLE,      STYLE_DASH);
-      ObjectSetInteger(0, name, OBJPROP_WIDTH,      1);
       ObjectSetInteger(0, name, OBJPROP_RAY_LEFT,   false);
       ObjectSetInteger(0, name, OBJPROP_RAY_RIGHT,  false);
       ObjectSetInteger(0, name, OBJPROP_SELECTABLE, false);
@@ -195,6 +195,8 @@ void UpsertPOCLine(const int idx, const datetime t1, const datetime t2, const do
      }
    ObjectMove(0, name, 0, t1, price);
    ObjectMove(0, name, 1, t2, price);
+   ObjectSetInteger(0, name, OBJPROP_STYLE, InpPOCLineStyle);
+   ObjectSetInteger(0, name, OBJPROP_WIDTH, MathMax(1, InpPOCLineWidth));
    ObjectSetInteger(0, name, OBJPROP_COLOR, col);
   }
 
