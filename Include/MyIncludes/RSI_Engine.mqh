@@ -1,11 +1,11 @@
 //+------------------------------------------------------------------+
 //|                                                RSI_Engine.mqh    |
 //|      Core engine for Wilder's RSI calculation.                   |
-//|      VERSION 2.00: Fused Multiply-Add & Fast Math Optimization   |
+//|      VERSION 2.10: Epsilon Zero-Division Shield & FMA Reciprocals|
 //|                                        Copyright 2026, xxxxxxxx  |
 //+------------------------------------------------------------------+
 #property copyright "Copyright 2026, xxxxxxxx"
-#property version   "2.00" // Enterprise Edition: Zero-Division Shield & FMA Reciprocals
+#property version   "2.10"
 
 #ifndef RSI_ENGINE_MQH
 #define RSI_ENGINE_MQH
@@ -82,7 +82,6 @@ void CRSIEngine::Calculate(const int rates_total, const int prev_calculated, con
 
    int start_index = (prev_calculated > 0) ? prev_calculated - 1 : 0;
 
-// Resize working buffers with memory reservation capacity
    if(ArraySize(m_price) != rates_total)
      {
       ArrayResize(m_price,    rates_total, 2048);
@@ -94,7 +93,6 @@ void CRSIEngine::Calculate(const int rates_total, const int prev_calculated, con
       ArraySetAsSeries(m_avg_loss, false);
      }
 
-// Prepare Raw Price Vector
    PrepareData(rates_total, start_index, price_type, open, high, low, close);
 
    int i = start_index;
@@ -125,7 +123,7 @@ void CRSIEngine::Calculate(const int rates_total, const int prev_calculated, con
             m_avg_loss[i] = (m_avg_loss[i - 1] + neg) * m_inv_period;
 
             double sum_gl = m_avg_gain[i] + m_avg_loss[i];
-            rsi_buffer[i] = (sum_gl > 0.0) ? ((100.0 * m_avg_gain[i]) / sum_gl) : 50.0;
+            rsi_buffer[i] = (sum_gl > 1.0e-12) ? ((100.0 * m_avg_gain[i]) / sum_gl) : 50.0;
            }
          else // Wilder's Smoothed RMA (Pipelined Multiply-Add)
            {
@@ -133,7 +131,7 @@ void CRSIEngine::Calculate(const int rates_total, const int prev_calculated, con
             m_avg_loss[i] = m_avg_loss[i - 1] * m_beta + neg * m_alpha;
 
             double sum_gl = m_avg_gain[i] + m_avg_loss[i];
-            rsi_buffer[i] = (sum_gl > 0.0) ? ((100.0 * m_avg_gain[i]) / sum_gl) : 50.0;
+            rsi_buffer[i] = (sum_gl > 1.0e-12) ? ((100.0 * m_avg_gain[i]) / sum_gl) : 50.0;
            }
      }
   }
