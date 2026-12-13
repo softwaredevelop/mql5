@@ -1,16 +1,19 @@
 //+------------------------------------------------------------------+
 //|                                            Divergence_Engine.mqh |
 //|           Universal Multi-Oscillator Divergence DSP Engine       |
+//|      VERSION 2.00: Strictly Closed-Bar Confirmation, Duplicate   |
+//|                    Pivot Guard & Enum Include Guards             |
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright "Copyright 2026, xxxxxxxx"
-#property version   "1.00"
-#property library
+#property version   "2.00"
 
 #ifndef DIVERGENCE_ENGINE_MQH
 #define DIVERGENCE_ENGINE_MQH
 
-//--- Divergence Classification Enum
+//--- Divergence Classification Enum Guard
+#ifndef ENUM_DIVERGENCE_TYPE_DEFINED
+#define ENUM_DIVERGENCE_TYPE_DEFINED
 enum ENUM_DIVERGENCE_TYPE
   {
    DIV_NONE,
@@ -19,14 +22,18 @@ enum ENUM_DIVERGENCE_TYPE
    DIV_HIDDEN_BULLISH,       // Continuation: Higher Low in Price + Lower Low in Osc
    DIV_HIDDEN_BEARISH        // Continuation: Lower High in Price + Higher High in Osc
   };
+#endif
 
-//--- Divergence Mode Filter
+//--- Divergence Mode Filter Guard
+#ifndef ENUM_DIV_FILTER_MODE_DEFINED
+#define ENUM_DIV_FILTER_MODE_DEFINED
 enum ENUM_DIV_FILTER_MODE
   {
    DIV_FILTER_REGULAR_ONLY,  // Regular (Reversal) Divergences Only
    DIV_FILTER_HIDDEN_ONLY,   // Hidden (Trend Continuation) Only
    DIV_FILTER_BOTH           // Both Regular and Hidden
   };
+#endif
 
 //--- Structure representing a confirmed Pivot Point
 struct SPivotPoint
@@ -65,9 +72,10 @@ private:
    SPivotPoint          m_low_pivots[];
    int                  m_high_pivots_count;
    int                  m_low_pivots_count;
+   int                  m_last_processed_bar;
 
-   bool                 IsOscHighPivot(const int bar, const double &osc[], const int rates_total) const;
-   bool                 IsOscLowPivot(const int bar, const double &osc[], const int rates_total) const;
+   bool                 IsOscHighPivot(const int bar, const double &osc[], const int closed_limit) const;
+   bool                 IsOscLowPivot(const int bar, const double &osc[], const int closed_limit) const;
 
 public:
                      CDivergenceEngine(void);
@@ -81,7 +89,7 @@ public:
 
    void                 Reset(void);
 
-   //--- Core Scan Pipeline
+   //--- Core Scan Pipeline (100% Backward Compatible, Duplicate & Repaint Proof)
    bool                 ProcessBar(const int current_bar,
                                    const int rates_total,
                                    const datetime &time[],
@@ -100,7 +108,8 @@ CDivergenceEngine::CDivergenceEngine(void) : m_left_bars(3),
    m_max_distance(60),
    m_filter_mode(DIV_FILTER_BOTH),
    m_high_pivots_count(0),
-   m_low_pivots_count(0)
+   m_low_pivots_count(0),
+   m_last_processed_bar(-1)
   {
    ArraySetAsSeries(m_high_pivots, false);
    ArraySetAsSeries(m_low_pivots,  false);
@@ -132,16 +141,17 @@ void CDivergenceEngine::Reset(void)
   {
    ArrayFree(m_high_pivots);
    ArrayFree(m_low_pivots);
-   m_high_pivots_count = 0;
-   m_low_pivots_count  = 0;
+   m_high_pivots_count  = 0;
+   m_low_pivots_count   = 0;
+   m_last_processed_bar = -1;
   }
 
 //+------------------------------------------------------------------+
-//| Verify Oscillator Local High Pivot Point                         |
+//| Verify Oscillator Local High Pivot Point (Strictly Closed Bars)  |
 //+------------------------------------------------------------------+
-bool CDivergenceEngine::IsOscHighPivot(const int bar, const double &osc[], const int rates_total) const
+bool CDivergenceEngine::IsOscHighPivot(const int bar, const double &osc[], const int closed_limit) const
   {
-   if(bar - m_left_bars < 0 || bar + m_right_bars >= rates_total)
+   if(bar - m_left_bars < 0 || bar + m_right_bars > closed_limit)
       return false;
 
    double val = osc[bar];
@@ -164,11 +174,11 @@ bool CDivergenceEngine::IsOscHighPivot(const int bar, const double &osc[], const
   }
 
 //+------------------------------------------------------------------+
-//| Verify Oscillator Local Low Pivot Point                          |
+//| Verify Oscillator Local Low Pivot Point (Strictly Closed Bars)   |
 //+------------------------------------------------------------------+
-bool CDivergenceEngine::IsOscLowPivot(const int bar, const double &osc[], const int rates_total) const
+bool CDivergenceEngine::IsOscLowPivot(const int bar, const double &osc[], const int closed_limit) const
   {
-   if(bar - m_left_bars < 0 || bar + m_right_bars >= rates_total)
+   if(bar - m_left_bars < 0 || bar + m_right_bars > closed_limit)
       return false;
 
    double val = osc[bar];
@@ -191,7 +201,7 @@ bool CDivergenceEngine::IsOscLowPivot(const int bar, const double &osc[], const 
   }
 
 //+------------------------------------------------------------------+
-//| Process Bar for Divergence Confirmation                          |
+//| Process Bar for Divergence Confirmation (Closed-Bar Non-Repaint) |
 //+------------------------------------------------------------------+
 bool CDivergenceEngine::ProcessBar(const int current_bar,
                                    const int rates_total,
@@ -203,7 +213,17 @@ bool CDivergenceEngine::ProcessBar(const int current_bar,
   {
    out_event.type = DIV_NONE;
 
-// The pivot under inspection is located exactly m_right_bars in the past
+// Auto-reset if a caller restarts from bar 0 without explicit Reset()
+   if(current_bar == 0 && m_last_processed_bar > 0)
+      Reset();
+
+// Prevent duplicate pivot insertion on intra-bar ticks & guard open forming bar
+   int closed_limit = rates_total - 2;
+   if(current_bar <= m_last_processed_bar || current_bar > closed_limit)
+      return false;
+
+   m_last_processed_bar = current_bar;
+
    int p_bar = current_bar - m_right_bars;
    if(p_bar < m_left_bars)
       return false;
@@ -211,113 +231,117 @@ bool CDivergenceEngine::ProcessBar(const int current_bar,
 //================================================================
 // 1. HIGH PIVOT (BEARISH DIVERGENCES)
 //================================================================
-   if(IsOscHighPivot(p_bar, osc, rates_total))
+   if(IsOscHighPivot(p_bar, osc, closed_limit))
      {
-      SPivotPoint curr;
-      curr.bar_index = p_bar;
-      curr.time      = time[p_bar];
-      curr.price     = high[p_bar];
-      curr.osc_value = osc[p_bar];
-      curr.is_high   = true;
-
-      if(m_high_pivots_count > 0)
+      if(m_high_pivots_count == 0 || m_high_pivots[m_high_pivots_count - 1].bar_index < p_bar)
         {
-         SPivotPoint prev = m_high_pivots[m_high_pivots_count - 1];
-         int distance = curr.bar_index - prev.bar_index;
+         SPivotPoint curr;
+         curr.bar_index = p_bar;
+         curr.time      = time[p_bar];
+         curr.price     = high[p_bar];
+         curr.osc_value = osc[p_bar];
+         curr.is_high   = true;
 
-         if(distance >= m_min_distance && distance <= m_max_distance)
+         if(m_high_pivots_count > 0)
            {
-            // Regular Bearish: Higher High in Price, Lower High in Osc
-            if(curr.price > prev.price && curr.osc_value < prev.osc_value)
+            SPivotPoint prev = m_high_pivots[m_high_pivots_count - 1];
+            int distance = curr.bar_index - prev.bar_index;
+
+            if(distance >= m_min_distance && distance <= m_max_distance)
               {
-               if(m_filter_mode == DIV_FILTER_BOTH || m_filter_mode == DIV_FILTER_REGULAR_ONLY)
+               // Regular Bearish: Higher High in Price, Lower High in Osc
+               if(curr.price > prev.price && curr.osc_value < prev.osc_value)
                  {
-                  out_event.type         = DIV_REGULAR_BEARISH;
-                  out_event.confirm_bar  = current_bar;
-                  out_event.confirm_time = time[current_bar];
-                  out_event.curr_pivot   = curr;
-                  out_event.prev_pivot   = prev;
-                 }
-              }
-            // Hidden Bearish: Lower High in Price, Higher High in Osc
-            else
-               if(curr.price < prev.price && curr.osc_value > prev.osc_value)
-                 {
-                  if(m_filter_mode == DIV_FILTER_BOTH || m_filter_mode == DIV_FILTER_HIDDEN_ONLY)
+                  if(m_filter_mode == DIV_FILTER_BOTH || m_filter_mode == DIV_FILTER_REGULAR_ONLY)
                     {
-                     out_event.type         = DIV_HIDDEN_BEARISH;
+                     out_event.type         = DIV_REGULAR_BEARISH;
                      out_event.confirm_bar  = current_bar;
                      out_event.confirm_time = time[current_bar];
                      out_event.curr_pivot   = curr;
                      out_event.prev_pivot   = prev;
                     }
                  }
+               // Hidden Bearish: Lower High in Price, Higher High in Osc
+               else
+                  if(curr.price < prev.price && curr.osc_value > prev.osc_value)
+                    {
+                     if(m_filter_mode == DIV_FILTER_BOTH || m_filter_mode == DIV_FILTER_HIDDEN_ONLY)
+                       {
+                        out_event.type         = DIV_HIDDEN_BEARISH;
+                        out_event.confirm_bar  = current_bar;
+                        out_event.confirm_time = time[current_bar];
+                        out_event.curr_pivot   = curr;
+                        out_event.prev_pivot   = prev;
+                       }
+                    }
+              }
            }
+
+         m_high_pivots_count++;
+         ArrayResize(m_high_pivots, m_high_pivots_count, 128);
+         m_high_pivots[m_high_pivots_count - 1] = curr;
+
+         if(out_event.type != DIV_NONE)
+            return true;
         }
-
-      // Append verified pivot to state cache
-      m_high_pivots_count++;
-      ArrayResize(m_high_pivots, m_high_pivots_count, 128);
-      m_high_pivots[m_high_pivots_count - 1] = curr;
-
-      if(out_event.type != DIV_NONE)
-         return true;
      }
 
 //================================================================
 // 2. LOW PIVOT (BULLISH DIVERGENCES)
 //================================================================
-   if(IsOscLowPivot(p_bar, osc, rates_total))
+   if(IsOscLowPivot(p_bar, osc, closed_limit))
      {
-      SPivotPoint curr;
-      curr.bar_index = p_bar;
-      curr.time      = time[p_bar];
-      curr.price     = low[p_bar];
-      curr.osc_value = osc[p_bar];
-      curr.is_high   = false;
-
-      if(m_low_pivots_count > 0)
+      if(m_low_pivots_count == 0 || m_low_pivots[m_low_pivots_count - 1].bar_index < p_bar)
         {
-         SPivotPoint prev = m_low_pivots[m_low_pivots_count - 1];
-         int distance = curr.bar_index - prev.bar_index;
+         SPivotPoint curr;
+         curr.bar_index = p_bar;
+         curr.time      = time[p_bar];
+         curr.price     = low[p_bar];
+         curr.osc_value = osc[p_bar];
+         curr.is_high   = false;
 
-         if(distance >= m_min_distance && distance <= m_max_distance)
+         if(m_low_pivots_count > 0)
            {
-            // Regular Bullish: Lower Low in Price, Higher Low in Osc
-            if(curr.price < prev.price && curr.osc_value > prev.osc_value)
+            SPivotPoint prev = m_low_pivots[m_low_pivots_count - 1];
+            int distance = curr.bar_index - prev.bar_index;
+
+            if(distance >= m_min_distance && distance <= m_max_distance)
               {
-               if(m_filter_mode == DIV_FILTER_BOTH || m_filter_mode == DIV_FILTER_REGULAR_ONLY)
+               // Regular Bullish: Lower Low in Price, Higher Low in Osc
+               if(curr.price < prev.price && curr.osc_value > prev.osc_value)
                  {
-                  out_event.type         = DIV_REGULAR_BULLISH;
-                  out_event.confirm_bar  = current_bar;
-                  out_event.confirm_time = time[current_bar];
-                  out_event.curr_pivot   = curr;
-                  out_event.prev_pivot   = prev;
-                 }
-              }
-            // Hidden Bullish: Higher Low in Price, Lower Low in Osc
-            else
-               if(curr.price > prev.price && curr.osc_value < prev.osc_value)
-                 {
-                  if(m_filter_mode == DIV_FILTER_BOTH || m_filter_mode == DIV_FILTER_HIDDEN_ONLY)
+                  if(m_filter_mode == DIV_FILTER_BOTH || m_filter_mode == DIV_FILTER_REGULAR_ONLY)
                     {
-                     out_event.type         = DIV_HIDDEN_BULLISH;
+                     out_event.type         = DIV_REGULAR_BULLISH;
                      out_event.confirm_bar  = current_bar;
                      out_event.confirm_time = time[current_bar];
                      out_event.curr_pivot   = curr;
                      out_event.prev_pivot   = prev;
                     }
                  }
+               // Hidden Bullish: Higher Low in Price, Lower Low in Osc
+               else
+                  if(curr.price > prev.price && curr.osc_value < prev.osc_value)
+                    {
+                     if(m_filter_mode == DIV_FILTER_BOTH || m_filter_mode == DIV_FILTER_HIDDEN_ONLY)
+                       {
+                        out_event.type         = DIV_HIDDEN_BULLISH;
+                        out_event.confirm_bar  = current_bar;
+                        out_event.confirm_time = time[current_bar];
+                        out_event.curr_pivot   = curr;
+                        out_event.prev_pivot   = prev;
+                       }
+                    }
+              }
            }
+
+         m_low_pivots_count++;
+         ArrayResize(m_low_pivots, m_low_pivots_count, 128);
+         m_low_pivots[m_low_pivots_count - 1] = curr;
+
+         if(out_event.type != DIV_NONE)
+            return true;
         }
-
-      // Append verified pivot to state cache
-      m_low_pivots_count++;
-      ArrayResize(m_low_pivots, m_low_pivots_count, 128);
-      m_low_pivots[m_low_pivots_count - 1] = curr;
-
-      if(out_event.type != DIV_NONE)
-         return true;
      }
 
    return false;
