@@ -1,11 +1,11 @@
 //+------------------------------------------------------------------+
 //|                                           RSI_Pro_Calculator.mqh |
-//|        VERSION 5.00: High-Performance DSP with Transcendental    |
-//|                      Pruning & Dynamic Modular MA Engine         |
+//|        VERSION 5.10: EMPTY_VALUE Guard in Bollinger Dispersion   |
+//|                      & 100% Backward Compatible Enterprise DSP   |
 //|                                        Copyright 2026, xxxxxxxx  |
 //+------------------------------------------------------------------+
 #property copyright "Copyright 2026, xxxxxxxx"
-#property version   "5.00"
+#property version   "5.10"
 
 #ifndef RSI_PRO_CALCULATOR_MQH
 #define RSI_PRO_CALCULATOR_MQH
@@ -129,25 +129,33 @@ void CRSIProCalculator::Calculate(const int rates_total, const int prev_calculat
 // 2. Calculate Moving Average Signal Line on RSI Series
    m_ma_engine.CalculateOnArray(rates_total, prev_calculated, m_rsi_buffer, m_ma_buffer, m_rsi_period);
 
-// 3. Vectorized Bollinger Dispersion Bands (No pow() calls, Pure ALU Multiplication)
+// 3. Vectorized Bollinger Dispersion Bands (Protected against extended MA warmup EMPTY_VALUE)
    int start_index = (prev_calculated > 0) ? prev_calculated - 1 : 0;
    int loop_start  = MathMax(m_rsi_period + m_ma_period - 1, start_index);
 
    for(int i = loop_start; i < rates_total; i++)
      {
+      rsi_out[i] = m_rsi_buffer[i];
       double ma_val = m_ma_buffer[i];
-      double sum_sq = 0.0;
 
+      if(ma_val == EMPTY_VALUE)
+        {
+         ma_out[i]    = EMPTY_VALUE;
+         upper_out[i] = EMPTY_VALUE;
+         lower_out[i] = EMPTY_VALUE;
+         continue;
+        }
+
+      double sum_sq = 0.0;
       for(int j = 0; j < m_ma_period; j++)
         {
          double diff = m_rsi_buffer[i - j] - ma_val;
-         sum_sq += diff * diff; // ~50x faster than pow(diff, 2)
+         sum_sq += diff * diff;
         }
 
       double std_dev  = MathSqrt(sum_sq * m_inv_ma_period);
       double band_dev = m_deviation * std_dev;
 
-      rsi_out[i]   = m_rsi_buffer[i];
       ma_out[i]    = ma_val;
       upper_out[i] = ma_val + band_dev;
       lower_out[i] = ma_val - band_dev;
