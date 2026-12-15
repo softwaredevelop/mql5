@@ -3,12 +3,12 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "3.00" // Enterprise Apex: Unified CDivergenceEngine, Zero-Heap Stack Engines & Resilient MTF
+#property version     "3.10" // Added Dual-Color (Bull > 50 / Bear <= 50) & Monochrome invariant DRAW_COLOR_LINE modes
 #property description "Chaos Weighted RSI with Central Fractal Engine, Modular Signal MA, MTF Fast-Path & Non-Repainting Divergences."
 
 //--- Indicator Window and Plot Properties ---
 #property indicator_separate_window
-#property indicator_buffers 2
+#property indicator_buffers 3
 #property indicator_plots   2
 
 #property indicator_minimum 0.0
@@ -19,14 +19,14 @@
 #property indicator_levelcolor clrSilver
 #property indicator_levelstyle STYLE_DOT
 
-//--- Plot 1: Clean Monochrome WRSI Line ---
+//--- Plot 1: WRSI Line (Invariant DRAW_COLOR_LINE: Buffers 0 & 1) ---
 #property indicator_label1  "Chaos Weighted RSI"
-#property indicator_type1   DRAW_LINE
-#property indicator_color1  clrDodgerBlue
+#property indicator_type1   DRAW_COLOR_LINE
+#property indicator_color1  clrDodgerBlue, clrCrimson
 #property indicator_style1  STYLE_SOLID
 #property indicator_width1  2
 
-//--- Plot 2: Optional Moving Average Signal Line ---
+//--- Plot 2: Optional Moving Average Signal Line (Buffer 2) ---
 #property indicator_label2  "Signal Line"
 #property indicator_type2   DRAW_LINE
 #property indicator_color2  clrMagenta
@@ -39,54 +39,68 @@
 #include <MyIncludes\Divergence_Engine.mqh>
 #include <MyIncludes\DataSync_Tools.mqh>
 
+//--- Enum for WRSI Line Coloring Mode ---
+#ifndef ENUM_WRSI_COLOR_MODE_DEFINED
+#define ENUM_WRSI_COLOR_MODE_DEFINED
+enum ENUM_WRSI_COLOR_MODE
+  {
+   WRSI_COLOR_MONOCHROME,   // Monochrome (Single Color)
+   WRSI_COLOR_BULL_BEAR     // Dual Color (Bull > 50 / Bear <= 50)
+  };
+#endif
+
 //--- Input Parameters ---
 input group "=== Timeframe Settings ==="
-input ENUM_TIMEFRAMES           InpTimeframe          = PERIOD_CURRENT;      // Calculation Timeframe (Current or HTF)
-input int                       InpInstanceID         = 1;                   // Unique Indicator Instance ID
+input ENUM_TIMEFRAMES           InpTimeframe          = PERIOD_CURRENT;        // Calculation Timeframe (Current or HTF)
+input int                       InpInstanceID         = 1;                     // Unique Indicator Instance ID
 
 input group "=== RSI & Chaos Settings ==="
-input int                       InpRSILength          = 14;                  // Base RSI Length
-input int                       InpDisorderLength     = 20;                  // Disorder Lookback (FDI Period)
-input double                    InpSensitivity        = 1.0;                 // Chaos Dampening Sensitivity (0.1 - 5.0)
-input ENUM_APPLIED_PRICE_HA_ALL InpPriceSource        = PRICE_CLOSE_STD;     // Applied Price (Standard / Heikin Ashi)
-input int                       InpHistoryBars        = 1000;                // History Bars Limit (0 = Full Chart)
+input int                       InpRSILength          = 14;                    // Base RSI Length
+input int                       InpDisorderLength     = 20;                    // Disorder Lookback (FDI Period)
+input double                    InpSensitivity        = 1.0;                   // Chaos Dampening Sensitivity (0.1 - 5.0)
+input ENUM_APPLIED_PRICE_HA_ALL InpPriceSource        = PRICE_CLOSE_STD;       // Applied Price (Standard / Heikin Ashi)
+input int                       InpHistoryBars        = 1000;                  // History Bars Limit (0 = Full Chart)
 
 input group "=== Signal Line Settings & Visuals ==="
-input bool                      InpShowSignal         = false;               // Display Signal Line (Optional)
-input int                       InpSignalPeriod       = 9;                   // Signal Smoothing Period
-input ENUM_MA_TYPE              InpSignalType         = EMA;                 // Signal Line MA Type (Engine Standard)
-input color                     InpColorSignal        = clrMagenta;          // Signal Line Color
-input ENUM_LINE_STYLE           InpStyleSignal        = STYLE_SOLID;         // Signal Line Style
-input int                       InpWidthSignal        = 2;                   // Signal Line Width
+input bool                      InpShowSignal         = false;                 // Display Signal Line (Optional)
+input int                       InpSignalPeriod       = 9;                     // Signal Smoothing Period
+input ENUM_MA_TYPE              InpSignalType         = EMA;                   // Signal Line MA Type (Engine Standard)
+input color                     InpColorSignal        = clrMagenta;            // Signal Line Color
+input ENUM_LINE_STYLE           InpStyleSignal        = STYLE_SOLID;           // Signal Line Style
+input int                       InpWidthSignal        = 2;                     // Signal Line Width
 
 input group "=== Divergence Engine Settings ==="
-input bool                      InpEnableDivergence   = true;                // Enable Divergence Scanner
-input ENUM_DIV_FILTER_MODE      InpDivMode            = DIV_FILTER_BOTH;     // Divergence Mode (Regular, Hidden, Both)
-input int                       InpPivotLeftBars      = 5;                   // Pivot Left Confirmation Bars
-input int                       InpPivotRightBars     = 3;                   // Pivot Right Confirmation Bars
-input int                       InpMinDistance        = 5;                   // Min Pivot Distance (Bars)
-input int                       InpMaxDistance        = 120;                 // Max Pivot Distance (Bars)
-input bool                      InpDrawSubwindowLines = true;                // Draw Divergence Lines on WRSI Subwindow
-input bool                      InpDrawMainChartLines = true;                // Draw Divergence Lines on Main Price Chart
+input bool                      InpEnableDivergence   = true;                  // Enable Divergence Scanner
+input ENUM_DIV_FILTER_MODE      InpDivMode            = DIV_FILTER_BOTH;       // Divergence Mode (Regular, Hidden, Both)
+input int                       InpPivotLeftBars      = 5;                     // Pivot Left Confirmation Bars
+input int                       InpPivotRightBars     = 3;                     // Pivot Right Confirmation Bars
+input int                       InpMinDistance        = 5;                     // Min Pivot Distance (Bars)
+input int                       InpMaxDistance        = 120;                   // Max Pivot Distance (Bars)
+input bool                      InpDrawSubwindowLines = true;                  // Draw Divergence Lines on WRSI Subwindow
+input bool                      InpDrawMainChartLines = true;                  // Draw Divergence Lines on Main Price Chart
 
 input group "=== Divergence Visual Settings ==="
-input color                     InpColorRegBull       = clrMediumSeaGreen;   // Regular Bullish Divergence Color
-input color                     InpColorRegBear       = clrCrimson;          // Regular Bearish Divergence Color
-input color                     InpColorHidBull       = clrDodgerBlue;       // Hidden Bullish Divergence Color
-input color                     InpColorHidBear       = clrOrangeRed;        // Hidden Bearish Divergence Color
-input int                       InpDivLineWidth       = 1;                   // Divergence Line Width
-input ENUM_LINE_STYLE           InpDivLineStyle       = STYLE_DOT;           // Divergence Line Style
+input color                     InpColorRegBull       = clrMediumSeaGreen;     // Regular Bullish Divergence Color
+input color                     InpColorRegBear       = clrCrimson;            // Regular Bearish Divergence Color
+input color                     InpColorHidBull       = clrDodgerBlue;         // Hidden Bullish Divergence Color
+input color                     InpColorHidBear       = clrOrangeRed;          // Hidden Bearish Divergence Color
+input int                       InpDivLineWidth       = 1;                     // Divergence Line Width
+input ENUM_LINE_STYLE           InpDivLineStyle       = STYLE_DOT;             // Divergence Line Style
 
 //+------------------------------------------------------------------+
 //|                                                                  |
 //+------------------------------------------------------------------+
 input group "=== Visual Settings (Core WRSI Line) ==="
-input color                     InpColorRSI           = clrDodgerBlue;       // WRSI Line Color
-input ENUM_LINE_STYLE           InpStyleRSI           = STYLE_SOLID;         // WRSI Line Style
-input int                       InpWidthRSI           = 2;                   // WRSI Line Width
+input ENUM_WRSI_COLOR_MODE      InpColorMode          = WRSI_COLOR_MONOCHROME; // WRSI Coloring Mode
+input color                     InpColorRSI           = clrDodgerBlue;         // Monochrome Line Color
+input color                     InpColorBull          = clrMediumSeaGreen;     // Bullish Line Color (> 50)
+input color                     InpColorBear          = clrCrimson;            // Bearish Line Color (<= 50)
+input ENUM_LINE_STYLE           InpStyleRSI           = STYLE_SOLID;           // WRSI Line Style
+input int                       InpWidthRSI           = 2;                     // WRSI Line Width
 
 //--- Indicator Output Buffers ---
 double BufferWRSI[];
+double BufferWRSIColor[];
 double BufferSignal[];
 
 //--- Volume Cache (Lazy populated only for VWMA) ---
@@ -269,12 +283,14 @@ int OnInit()
       return INIT_PARAMETERS_INCORRECT;
      }
 
-// 3. Bind Output Buffers & Chronological Indexing
-   SetIndexBuffer(0, BufferWRSI,   INDICATOR_DATA);
-   SetIndexBuffer(1, BufferSignal, INDICATOR_DATA);
+// 3. Bind Output Buffers (Invariant 2-Buffer Color Plot + 1-Buffer Signal)
+   SetIndexBuffer(0, BufferWRSI,      INDICATOR_DATA);
+   SetIndexBuffer(1, BufferWRSIColor, INDICATOR_COLOR_INDEX);
+   SetIndexBuffer(2, BufferSignal,    INDICATOR_DATA);
 
-   ArraySetAsSeries(BufferWRSI,   false);
-   ArraySetAsSeries(BufferSignal, false);
+   ArraySetAsSeries(BufferWRSI,      false);
+   ArraySetAsSeries(BufferWRSIColor, false);
+   ArraySetAsSeries(BufferSignal,    false);
 
    PlotIndexSetDouble(0, PLOT_EMPTY_VALUE, EMPTY_VALUE);
    PlotIndexSetDouble(1, PLOT_EMPTY_VALUE, EMPTY_VALUE);
@@ -295,11 +311,22 @@ int OnInit()
       IndicatorSetInteger(INDICATOR_LEVELWIDTH, lvl, 1);
      }
 
-   PlotIndexSetInteger(0, PLOT_DRAW_TYPE,  DRAW_LINE);
-   PlotIndexSetInteger(0, PLOT_LINE_COLOR, InpColorRSI);
+   PlotIndexSetInteger(0, PLOT_DRAW_TYPE,  DRAW_COLOR_LINE);
    PlotIndexSetInteger(0, PLOT_LINE_STYLE, InpStyleRSI);
    PlotIndexSetInteger(0, PLOT_LINE_WIDTH, InpWidthRSI);
    PlotIndexSetString(0,  PLOT_LABEL,      StringFormat("CWRSI(%d,%d)", InpRSILength, InpDisorderLength));
+
+   if(InpColorMode == WRSI_COLOR_MONOCHROME)
+     {
+      PlotIndexSetInteger(0, PLOT_COLOR_INDEXES, 1);
+      PlotIndexSetInteger(0, PLOT_LINE_COLOR, 0, InpColorRSI);
+     }
+   else
+     {
+      PlotIndexSetInteger(0, PLOT_COLOR_INDEXES, 2);
+      PlotIndexSetInteger(0, PLOT_LINE_COLOR, 0, InpColorBull);
+      PlotIndexSetInteger(0, PLOT_LINE_COLOR, 1, InpColorBear);
+     }
 
    if(!InpShowSignal)
      {
@@ -402,6 +429,21 @@ int OnCalculate(const int rates_total,
       // 1. Compute Chaos-Weighted RSI
       g_calc.Calculate(rates_total, prev_calculated, open, high, low, close, BufferWRSI, InpHistoryBars);
 
+      // 2. Assign Color Index Buffer (O(1) on live ticks)
+      if(InpColorMode == WRSI_COLOR_MONOCHROME)
+        {
+         for(int i = start_sync; i < rates_total; i++)
+            BufferWRSIColor[i] = 0.0;
+        }
+      else
+        {
+         for(int i = start_sync; i < rates_total; i++)
+           {
+            double val = BufferWRSI[i];
+            BufferWRSIColor[i] = (val != EMPTY_VALUE && val <= 50.0) ? 1.0 : 0.0;
+           }
+        }
+
       int actual_start = warmup;
       if(InpHistoryBars > 0 && prev_calculated == 0)
         {
@@ -410,7 +452,7 @@ int OnCalculate(const int rates_total,
             actual_start = limit_start;
         }
 
-      // 2. Compute Optional Signal MA Line (Lazy Volume Conversion for VWMA Only)
+      // 3. Compute Optional Signal MA Line (Lazy Volume Conversion for VWMA Only)
       if(InpShowSignal)
         {
          if(InpSignalType == VWMA)
@@ -446,7 +488,7 @@ int OnCalculate(const int rates_total,
             BufferSignal[i] = EMPTY_VALUE;
         }
 
-      // 3. Process Native Chart Divergences via Central Engine
+      // 4. Process Native Chart Divergences via Central Engine
       if(InpEnableDivergence)
         {
          int div_start = (prev_calculated > 0 && g_divergences_ready) ? MathMax(0, prev_calculated - 2) : 0;
@@ -574,16 +616,19 @@ int OnCalculate(const int rates_total,
          datetime t = time[i];
          if(t < oldest_htf)
            {
-            BufferWRSI[i]   = EMPTY_VALUE;
-            BufferSignal[i] = EMPTY_VALUE;
+            BufferWRSI[i]      = EMPTY_VALUE;
+            BufferWRSIColor[i] = 0.0;
+            BufferSignal[i]    = EMPTY_VALUE;
             continue;
            }
 
          while(htf_ptr + 1 < g_htf_count && h_time[htf_ptr + 1] <= t)
             htf_ptr++;
 
-         BufferWRSI[i]   = h_res_wrsi[htf_ptr];
-         BufferSignal[i] = InpShowSignal ? h_res_sig[htf_ptr] : EMPTY_VALUE;
+         double val = h_res_wrsi[htf_ptr];
+         BufferWRSI[i]      = val;
+         BufferWRSIColor[i] = (InpColorMode == WRSI_COLOR_BULL_BEAR && val != EMPTY_VALUE && val <= 50.0) ? 1.0 : 0.0;
+         BufferSignal[i]    = InpShowSignal ? h_res_sig[htf_ptr] : EMPTY_VALUE;
         }
 
       return rates_total;
@@ -635,12 +680,14 @@ int OnCalculate(const int rates_total,
       start = first_bar_of_forming_htf;
 
    double wrsi_val = h_res_wrsi[live_idx];
+   double wrsi_col = (InpColorMode == WRSI_COLOR_BULL_BEAR && wrsi_val != EMPTY_VALUE && wrsi_val <= 50.0) ? 1.0 : 0.0;
    double sig_val  = InpShowSignal ? h_res_sig[live_idx] : EMPTY_VALUE;
 
    for(int i = start; i < rates_total; i++)
      {
-      BufferWRSI[i]   = wrsi_val;
-      BufferSignal[i] = sig_val;
+      BufferWRSI[i]      = wrsi_val;
+      BufferWRSIColor[i] = wrsi_col;
+      BufferSignal[i]    = sig_val;
      }
 
 // Retry divergence rendering on live ticks if subwindow binding was pending during TF switch
