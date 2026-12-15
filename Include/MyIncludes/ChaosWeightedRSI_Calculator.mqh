@@ -4,7 +4,7 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "2.30" // Enterprise: Integrated Central CFractalEngine Architecture
+#property version     "2.40" // Algebraic RSI zero-div guard, ALU power pruning & clean warmup EMPTY_VALUE
 #property description "Mathematical engine for Chaos-Weighted RSI utilizing unified CFractalEngine."
 
 #ifndef CHAOS_WEIGHTED_RSI_CALCULATOR_MQH
@@ -29,7 +29,7 @@ private:
    CFractalEngine            m_fractal_engine;
    CHeikinAshi_Calculator    m_ha_engine;
 
-   // Persistent Buffers
+   // Persistent Buffers (Chronological Indexing)
    double                    m_price[];
    double                    m_avg_gain[];
    double                    m_avg_loss[];
@@ -66,7 +66,7 @@ CChaosWeightedRSI_Calculator::CChaosWeightedRSI_Calculator(void) :
    m_fdi_period(20),
    m_sensitivity(1.0),
    m_source_type(PRICE_CLOSE_STD),
-   m_base_alpha(0.07142857)
+   m_base_alpha(1.0 / 14.0)
   {
    ArraySetAsSeries(m_price,     false);
    ArraySetAsSeries(m_avg_gain,  false);
@@ -99,13 +99,13 @@ CChaosWeightedRSI_Calculator::~CChaosWeightedRSI_Calculator(void)
 bool CChaosWeightedRSI_Calculator::Init(const int rsi_period, const int fdi_period,
                                         const double sensitivity, const ENUM_APPLIED_PRICE_HA_ALL source)
   {
-   m_rsi_period    = (rsi_period < 2) ? 2 : rsi_period;
-   m_fdi_period    = (fdi_period < 5) ? 5 : fdi_period;
-   m_sensitivity   = (sensitivity <= 0.0) ? 1.0 : sensitivity;
-   m_source_type   = source;
-   m_base_alpha    = 1.0 / (double)m_rsi_period;
+   m_rsi_period  = (rsi_period < 2) ? 2 : rsi_period;
+   m_fdi_period  = (fdi_period < 5) ? 5 : fdi_period;
+   m_sensitivity = (sensitivity <= 0.0) ? 1.0 : sensitivity;
+   m_source_type = source;
+   m_base_alpha  = 1.0 / (double)m_rsi_period;
 
-// Initialize Embedded Central Fractal Engine
+// Canonical Sevcik (1998) matches 1.0 + ln(L) / ln(2 * (N - 1))
    if(!m_fractal_engine.Init(m_fdi_period, FDI_CANONICAL_SEVCIK))
       return false;
 
@@ -113,7 +113,7 @@ bool CChaosWeightedRSI_Calculator::Init(const int rsi_period, const int fdi_peri
   }
 
 //+------------------------------------------------------------------+
-//| Prepare Price Series                                             |
+//| Prepare Price Series (Standard or Single-Pass Heikin Ashi)       |
 //+------------------------------------------------------------------+
 bool CChaosWeightedRSI_Calculator::PreparePriceSeries(const int rates_total, const int start_index,
       const double &open[], const double &high[],
@@ -161,7 +161,7 @@ bool CChaosWeightedRSI_Calculator::PreparePriceSeries(const int rates_total, con
                m_price[i] = (m_ha_high[i] + m_ha_low[i]) * 0.5;
                break;
             case PRICE_HA_TYPICAL:
-               m_price[i] = (m_ha_high[i] + m_ha_low[i] + m_ha_close[i]) * 0.333333333333;
+               m_price[i] = (m_ha_high[i] + m_ha_low[i] + m_ha_close[i]) * 0.3333333333333333;
                break;
             case PRICE_HA_WEIGHTED:
                m_price[i] = (m_ha_high[i] + m_ha_low[i] + 2.0 * m_ha_close[i]) * 0.25;
@@ -192,7 +192,7 @@ bool CChaosWeightedRSI_Calculator::PreparePriceSeries(const int rates_total, con
                m_price[i] = (high[i] + low[i]) * 0.5;
                break;
             case PRICE_TYPICAL_STD:
-               m_price[i] = (high[i] + low[i] + close[i]) * 0.333333333333;
+               m_price[i] = (high[i] + low[i] + close[i]) * 0.3333333333333333;
                break;
             case PRICE_WEIGHTED_STD:
                m_price[i] = (high[i] + low[i] + 2.0 * close[i]) * 0.25;
@@ -226,7 +226,7 @@ void CChaosWeightedRSI_Calculator::Calculate(const int rates_total, const int pr
       ArraySetAsSeries(out_wrsi, false);
      }
 
-// Safe state allocation preserving recursive memory
+// Safe state allocation preserving recursive EMA registers across bar expansion
    if(ArraySize(m_avg_gain) != rates_total)
      {
       int old_sz = ArraySize(m_avg_gain);
@@ -241,7 +241,7 @@ void CChaosWeightedRSI_Calculator::Calculate(const int rates_total, const int pr
         {
          ArrayInitialize(m_avg_gain, EMPTY_VALUE);
          ArrayInitialize(m_avg_loss, EMPTY_VALUE);
-         ArrayInitialize(m_wrsi,     50.0);
+         ArrayInitialize(m_wrsi,     EMPTY_VALUE);
         }
       else
         {
@@ -249,7 +249,7 @@ void CChaosWeightedRSI_Calculator::Calculate(const int rates_total, const int pr
            {
             m_avg_gain[k] = EMPTY_VALUE;
             m_avg_loss[k] = EMPTY_VALUE;
-            m_wrsi[k]     = 50.0;
+            m_wrsi[k]     = EMPTY_VALUE;
            }
         }
      }
@@ -258,7 +258,7 @@ void CChaosWeightedRSI_Calculator::Calculate(const int rates_total, const int pr
    if(!PreparePriceSeries(rates_total, start_prep, open, high, low, close))
       return;
 
-   int start = (prev_calculated > 0) ? (prev_calculated - 1) : 1;
+   int start        = (prev_calculated > 0) ? (prev_calculated - 1) : 1;
    int actual_start = 1;
 
    if(history_limit > 0 && prev_calculated == 0)
@@ -266,7 +266,7 @@ void CChaosWeightedRSI_Calculator::Calculate(const int rates_total, const int pr
       int limit_start = rates_total - history_limit;
       if(limit_start > start)
         {
-         start = limit_start;
+         start        = limit_start;
          actual_start = limit_start;
         }
      }
@@ -275,10 +275,10 @@ void CChaosWeightedRSI_Calculator::Calculate(const int rates_total, const int pr
      {
       for(int i = 0; i < start; i++)
         {
-         out_wrsi[i]   = 50.0;
+         out_wrsi[i]   = EMPTY_VALUE;
          m_avg_gain[i] = EMPTY_VALUE;
          m_avg_loss[i] = EMPTY_VALUE;
-         m_wrsi[i]     = 50.0;
+         m_wrsi[i]     = EMPTY_VALUE;
         }
      }
 
@@ -286,14 +286,24 @@ void CChaosWeightedRSI_Calculator::Calculate(const int rates_total, const int pr
      {
       // Calculate Chaos directly via Central Fractal Engine
       double chaos = m_fractal_engine.CalculateChaosPoint(i, m_fdi_period, m_price);
+      double one_minus_chaos = 1.0 - chaos;
 
-      // Adaptive smoothing modulation
-      double adjusted_alpha = m_base_alpha * MathPow(1.0 - chaos, m_sensitivity);
+      // ALU-pruned adaptive smoothing modulation
+      double mod;
+      if(m_sensitivity == 1.0)
+         mod = one_minus_chaos;
+      else
+         if(m_sensitivity == 2.0)
+            mod = one_minus_chaos * one_minus_chaos;
+         else
+            mod = (one_minus_chaos > 1.0e-12) ? MathPow(one_minus_chaos, m_sensitivity) : 0.0;
+
+      double adjusted_alpha = m_base_alpha * mod;
       adjusted_alpha = MathMax(0.001, MathMin(1.0, adjusted_alpha));
 
       double change = m_price[i] - m_price[i - 1];
-      double gain   = MathMax(change, 0.0);
-      double loss   = MathMax(-change, 0.0);
+      double gain   = (change > 0.0) ? change : 0.0;
+      double loss   = (change < 0.0) ? -change : 0.0;
 
       if(i == actual_start || m_avg_gain[i - 1] == EMPTY_VALUE || m_avg_loss[i - 1] == EMPTY_VALUE)
         {
@@ -306,17 +316,12 @@ void CChaosWeightedRSI_Calculator::Calculate(const int rates_total, const int pr
          m_avg_loss[i] = m_avg_loss[i - 1] + adjusted_alpha * (loss - m_avg_loss[i - 1]);
         }
 
-      if(m_avg_loss[i] <= 1.0e-12)
-        {
-         out_wrsi[i] = 100.0;
-        }
-      else
-        {
-         double rs = m_avg_gain[i] / m_avg_loss[i];
-         out_wrsi[i] = 100.0 - (100.0 / (1.0 + rs));
-        }
+      // Algebraic zero-division reduction: (100 * AvgGain) / (AvgGain + AvgLoss)
+      double sum_gl = m_avg_gain[i] + m_avg_loss[i];
+      double wrsi   = (sum_gl > 1.0e-12) ? ((100.0 * m_avg_gain[i]) / sum_gl) : 50.0;
 
-      m_wrsi[i] = out_wrsi[i];
+      out_wrsi[i] = wrsi;
+      m_wrsi[i]   = wrsi;
      }
   }
 
@@ -327,7 +332,7 @@ double CChaosWeightedRSI_Calculator::GetWRSI(const int index) const
   {
    if(index >= 0 && index < ArraySize(m_wrsi))
       return m_wrsi[index];
-   return 50.0;
+   return EMPTY_VALUE;
   }
 
 #endif // CHAOS_WEIGHTED_RSI_CALCULATOR_MQH
