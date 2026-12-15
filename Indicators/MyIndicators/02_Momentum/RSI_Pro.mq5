@@ -3,7 +3,7 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "6.20" // Enterprise Edition: MTF Divergences, Multi-Instance Prefix, Capacity Reserves & Validation
+#property version     "6.21" // Fixed multi-subwindow ChartWindowFind() detection for concurrent oscillators
 #property description "Professional RSI Suite with Modular MA Signal, Bollinger Bands, Heikin Ashi, MTF Fast-Path & Divergences."
 
 //--- Indicator Window and Plot Properties ---
@@ -149,13 +149,14 @@ void DrawDivergenceLine(const string name, const int window,
   }
 
 //+------------------------------------------------------------------+
-//| Helper: Locate Indicator Subwindow Resiliently                   |
+//| Helper: Locate Current Indicator's Exact Subwindow               |
 //+------------------------------------------------------------------+
 int GetSubwindow(void)
   {
-   int subwin = ChartWindowFind(0, g_indicator_shortname);
+// 0-parameter ChartWindowFind() directly returns THIS indicator's exact subwindow index
+   int subwin = ChartWindowFind();
    if(subwin < 0)
-      subwin = (int)ChartGetInteger(0, CHART_WINDOWS_TOTAL) > 1 ? 1 : 0;
+      subwin = ChartWindowFind(0, g_indicator_shortname);
    return subwin;
   }
 
@@ -204,7 +205,7 @@ void ProcessAndDrawDivergences(const int start_bar, const int total_bars,
 
          string tag = StringFormat("%s_%I64d", type_str, (long)div_event.curr_pivot.time);
 
-         if(InpDrawSubwindowLines && subwin >= 0)
+         if(InpDrawSubwindowLines && subwin > 0)
            {
             DrawDivergenceLine("Osc_" + tag, subwin,
                                div_event.prev_pivot.time, div_event.prev_pivot.osc_value,
@@ -335,7 +336,8 @@ int OnInit()
 // 6. Deterministic Multi-Instance Shortname & Object Prefix
    string ha_tag  = (InpSourcePrice <= PRICE_HA_CLOSE) ? " HA" : "";
    string tf_str  = g_is_mtf_mode ? (" [" + EnumToString(g_calc_timeframe) + "]") : "";
-   g_indicator_shortname = StringFormat("RSI Pro%s%s(%d)", ha_tag, tf_str, InpPeriodRSI);
+   string id_tag  = (InpInstanceID > 1) ? StringFormat(" #%d", InpInstanceID) : "";
+   g_indicator_shortname = StringFormat("RSI Pro%s%s(%d)%s", ha_tag, tf_str, InpPeriodRSI, id_tag);
 
    IndicatorSetString(INDICATOR_SHORTNAME, g_indicator_shortname);
    PlotIndexSetString(0, PLOT_LABEL, StringFormat("RSI(%d)", InpPeriodRSI));
@@ -499,7 +501,6 @@ int OnCalculate(const int rates_total,
                              h_rsi, h_ma, h_upper, h_lower);
       g_data_ready = true;
 
-      // Scan HTF Divergences (Full resync if window shifted, else incremental on newly closed HTF bar)
       if(InpEnableDivergence)
         {
          bool need_div_reset = (prev_calculated == 0 || prev_htf_cnt == 0 || h_time[0] != g_first_htf_time);
