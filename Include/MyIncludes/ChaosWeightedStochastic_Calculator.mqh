@@ -4,7 +4,7 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "2.00" // Enterprise Edition: Range-Based Candle Source Architecture (Standard vs Heikin Ashi)
+#property version     "2.10" // Enterprise: ALU Power Pruning, Lazy VWMA Volume & Clean EMPTY_VALUE Warmup
 #property description "Mathematical engine for Stochastic Oscillator with Sevcik Fractal Chaos modulation."
 
 #ifndef CHAOS_WEIGHTED_STOCHASTIC_CALCULATOR_MQH
@@ -35,6 +35,7 @@ private:
    int                       m_fdi_period;
    double                    m_sensitivity;
    ENUM_CANDLE_SOURCE        m_candle_source;
+   ENUM_MA_TYPE              m_d_ma_type;
    double                    m_base_alpha;
 
    // Embedded Central DSP Engines
@@ -42,7 +43,7 @@ private:
    CMovingAverageCalculator  m_signal_engine;
    CHeikinAshi_Calculator    m_ha_engine;
 
-   // Persistent Working Buffers
+   // Persistent Working Buffers (Chronological Indexing)
    double                    m_src_open[];
    double                    m_src_high[];
    double                    m_src_low[];
@@ -82,6 +83,7 @@ CChaosWeightedStochastic_Calculator::CChaosWeightedStochastic_Calculator(void) :
    m_fdi_period(20),
    m_sensitivity(1.0),
    m_candle_source(CANDLE_STANDARD),
+   m_d_ma_type(SMA),
    m_base_alpha(0.5)
   {
    ArraySetAsSeries(m_src_open,      false);
@@ -119,13 +121,15 @@ bool CChaosWeightedStochastic_Calculator::Init(const int k_period, const int slo
    m_fdi_period     = (fdi_period < 5) ? 5 : fdi_period;
    m_sensitivity    = (sensitivity <= 0.0) ? 1.0 : sensitivity;
    m_candle_source  = candle_source;
+   m_d_ma_type      = d_ma;
 
-   m_base_alpha     = 2.0 / (double)(m_slowing_period + 1.0);
+   m_base_alpha     = 2.0 / (double)(m_slowing_period + 1);
 
    if(!m_fractal_engine.Init(m_fdi_period, FDI_CANONICAL_SEVCIK))
       return false;
 
-   if(!m_signal_engine.Init(d_period, d_ma))
+   int valid_d = (d_period < 1) ? 1 : d_period;
+   if(!m_signal_engine.Init(valid_d, m_d_ma_type))
       return false;
 
    return true;
@@ -140,21 +144,18 @@ bool CChaosWeightedStochastic_Calculator::PrepareSourceData(const int rates_tota
   {
    if(ArraySize(m_src_close) != rates_total)
      {
-      ArrayResize(m_src_open,      rates_total, 2048);
-      ArrayResize(m_src_high,      rates_total, 2048);
-      ArrayResize(m_src_low,       rates_total, 2048);
-      ArrayResize(m_src_close,     rates_total, 2048);
-      ArrayResize(m_double_volume, rates_total, 2048);
-      ArraySetAsSeries(m_src_open,      false);
-      ArraySetAsSeries(m_src_high,      false);
-      ArraySetAsSeries(m_src_low,       false);
-      ArraySetAsSeries(m_src_close,     false);
-      ArraySetAsSeries(m_double_volume, false);
+      ArrayResize(m_src_open,  rates_total, 2048);
+      ArrayResize(m_src_high,  rates_total, 2048);
+      ArrayResize(m_src_low,   rates_total, 2048);
+      ArrayResize(m_src_close, rates_total, 2048);
+      ArraySetAsSeries(m_src_open,  false);
+      ArraySetAsSeries(m_src_high,  false);
+      ArraySetAsSeries(m_src_low,   false);
+      ArraySetAsSeries(m_src_close, false);
      }
 
    if(m_candle_source == CANDLE_HEIKIN_ASHI)
      {
-      // Direct in-place Heikin Ashi calculation
       m_ha_engine.Calculate(rates_total, start_index, open, high, low, close,
                             m_src_open, m_src_high, m_src_low, m_src_close);
      }
@@ -169,19 +170,28 @@ bool CChaosWeightedStochastic_Calculator::PrepareSourceData(const int rates_tota
         }
      }
 
-   for(int i = start_index; i < rates_total; i++)
-      m_double_volume[i] = 1.0;
+   if(m_d_ma_type == VWMA)
+     {
+      if(ArraySize(m_double_volume) != rates_total)
+        {
+         ArrayResize(m_double_volume, rates_total, 2048);
+         ArraySetAsSeries(m_double_volume, false);
+        }
+      for(int i = start_index; i < rates_total; i++)
+         m_double_volume[i] = 1.0;
+     }
 
    return true;
   }
 
 //+------------------------------------------------------------------+
-//| Extremes Helpers                                                 |
+//| Extremes Helpers (Bounds-Safe)                                   |
 //+------------------------------------------------------------------+
 double CChaosWeightedStochastic_Calculator::Highest(const int period, const int current_pos) const
   {
+   int limit = MathMin(period, current_pos + 1);
    double res = m_src_high[current_pos];
-   for(int i = 1; i < period; i++)
+   for(int i = 1; i < limit; i++)
      {
       double val = m_src_high[current_pos - i];
       if(val > res)
@@ -195,8 +205,9 @@ double CChaosWeightedStochastic_Calculator::Highest(const int period, const int 
 //+------------------------------------------------------------------+
 double CChaosWeightedStochastic_Calculator::Lowest(const int period, const int current_pos) const
   {
+   int limit = MathMin(period, current_pos + 1);
    double res = m_src_low[current_pos];
-   for(int i = 1; i < period; i++)
+   for(int i = 1; i < limit; i++)
      {
       double val = m_src_low[current_pos - i];
       if(val < res)
@@ -235,15 +246,15 @@ void CChaosWeightedStochastic_Calculator::Calculate(const int rates_total, const
 
       if(old_sz == 0 || prev_calculated == 0)
         {
-         ArrayInitialize(m_raw_k, 50.0);
-         ArrayInitialize(m_k,     50.0);
+         ArrayInitialize(m_raw_k, EMPTY_VALUE);
+         ArrayInitialize(m_k,     EMPTY_VALUE);
         }
       else
         {
          for(int j = old_sz; j < rates_total; j++)
            {
-            m_raw_k[j] = 50.0;
-            m_k[j]     = 50.0;
+            m_raw_k[j] = EMPTY_VALUE;
+            m_k[j]     = EMPTY_VALUE;
            }
         }
      }
@@ -252,7 +263,7 @@ void CChaosWeightedStochastic_Calculator::Calculate(const int rates_total, const
    if(!PrepareSourceData(rates_total, start_prep, open, high, low, close))
       return;
 
-   int start = (prev_calculated > 0) ? (prev_calculated - 1) : (m_k_period - 1);
+   int start        = (prev_calculated > 0) ? (prev_calculated - 1) : (m_k_period - 1);
    int actual_start = m_k_period - 1;
 
    if(history_limit > 0 && prev_calculated == 0)
@@ -260,7 +271,7 @@ void CChaosWeightedStochastic_Calculator::Calculate(const int rates_total, const
       int limit_start = rates_total - history_limit;
       if(limit_start > start)
         {
-         start = limit_start;
+         start        = limit_start;
          actual_start = limit_start;
         }
      }
@@ -269,10 +280,10 @@ void CChaosWeightedStochastic_Calculator::Calculate(const int rates_total, const
      {
       for(int i = 0; i < start; i++)
         {
-         m_raw_k[i] = 50.0;
-         m_k[i]     = 50.0;
-         out_k[i]   = 50.0;
-         out_d[i]   = 50.0;
+         m_raw_k[i] = EMPTY_VALUE;
+         m_k[i]     = EMPTY_VALUE;
+         out_k[i]   = EMPTY_VALUE;
+         out_d[i]   = EMPTY_VALUE;
         }
      }
 
@@ -284,15 +295,30 @@ void CChaosWeightedStochastic_Calculator::Calculate(const int rates_total, const
       double range     = highest_h - lowest_l;
 
       if(range > 1.0e-9)
-         m_raw_k[i] = ((m_src_close[i] - lowest_l) / range) * 100.0;
+        {
+         double raw = ((m_src_close[i] - lowest_l) / range) * 100.0;
+         m_raw_k[i] = MathMax(0.0, MathMin(100.0, raw));
+        }
       else
-         m_raw_k[i] = (i > 0) ? m_raw_k[i - 1] : 50.0;
+        {
+         m_raw_k[i] = (i > 0 && m_raw_k[i - 1] != EMPTY_VALUE) ? m_raw_k[i - 1] : 50.0;
+        }
 
       // Evaluate Fractal Chaos on Close series
       double chaos = m_fractal_engine.CalculateChaosPoint(i, m_fdi_period, m_src_close);
+      double one_minus_chaos = 1.0 - chaos;
 
-      // Adaptive Slowing Alpha: Accelerates in Trend, Freezes in Chop!
-      double adjusted_alpha = m_base_alpha * MathPow(1.0 - chaos, m_sensitivity);
+      // ALU-pruned adaptive slowing alpha
+      double mod;
+      if(m_sensitivity == 1.0)
+         mod = one_minus_chaos;
+      else
+         if(m_sensitivity == 2.0)
+            mod = one_minus_chaos * one_minus_chaos;
+         else
+            mod = (one_minus_chaos > 1.0e-12) ? MathPow(one_minus_chaos, m_sensitivity) : 0.0;
+
+      double adjusted_alpha = m_base_alpha * mod;
       adjusted_alpha = MathMax(0.005, MathMin(1.0, adjusted_alpha));
 
       if(i == actual_start || m_k[i - 1] == EMPTY_VALUE)
@@ -304,7 +330,10 @@ void CChaosWeightedStochastic_Calculator::Calculate(const int rates_total, const
      }
 
 // 2. Compute %D Signal Line via Unified Moving Average Engine
-   m_signal_engine.CalculateOnArray(rates_total, prev_calculated, out_k, m_double_volume, out_d, actual_start);
+   if(m_d_ma_type == VWMA)
+      m_signal_engine.CalculateOnArray(rates_total, prev_calculated, out_k, m_double_volume, out_d, actual_start);
+   else
+      m_signal_engine.CalculateOnArray(rates_total, prev_calculated, out_k, out_d, actual_start);
   }
 
 #endif // CHAOS_WEIGHTED_STOCHASTIC_CALCULATOR_MQH
