@@ -1,12 +1,12 @@
 //+------------------------------------------------------------------+
 //|                                            Divergence_Engine.mqh |
 //|           Universal Multi-Oscillator Divergence DSP Engine       |
-//|      VERSION 2.00: Strictly Closed-Bar Confirmation, Duplicate   |
-//|                    Pivot Guard & Enum Include Guards             |
+//|      VERSION 2.01: Neighbor EMPTY_VALUE Guards, Strictly Closed- |
+//|                    Bar Confirmation & Duplicate Pivot Protection |
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright "Copyright 2026, xxxxxxxx"
-#property version   "2.00"
+#property version   "2.01"
 
 #ifndef DIVERGENCE_ENGINE_MQH
 #define DIVERGENCE_ENGINE_MQH
@@ -160,13 +160,15 @@ bool CDivergenceEngine::IsOscHighPivot(const int bar, const double &osc[], const
 
    for(int i = 1; i <= m_left_bars; i++)
      {
-      if(osc[bar - i] >= val)
+      double n_val = osc[bar - i];
+      if(n_val == EMPTY_VALUE || n_val >= val)
          return false;
      }
 
    for(int i = 1; i <= m_right_bars; i++)
      {
-      if(osc[bar + i] > val)
+      double n_val = osc[bar + i];
+      if(n_val == EMPTY_VALUE || n_val > val)
          return false;
      }
 
@@ -187,13 +189,15 @@ bool CDivergenceEngine::IsOscLowPivot(const int bar, const double &osc[], const 
 
    for(int i = 1; i <= m_left_bars; i++)
      {
-      if(osc[bar - i] <= val)
+      double n_val = osc[bar - i];
+      if(n_val == EMPTY_VALUE || n_val <= val)
          return false;
      }
 
    for(int i = 1; i <= m_right_bars; i++)
      {
-      if(osc[bar + i] < val)
+      double n_val = osc[bar + i];
+      if(n_val == EMPTY_VALUE || n_val < val)
          return false;
      }
 
@@ -213,11 +217,9 @@ bool CDivergenceEngine::ProcessBar(const int current_bar,
   {
    out_event.type = DIV_NONE;
 
-// Auto-reset if a caller restarts from bar 0 without explicit Reset()
    if(current_bar == 0 && m_last_processed_bar > 0)
       Reset();
 
-// Prevent duplicate pivot insertion on intra-bar ticks & guard open forming bar
    int closed_limit = rates_total - 2;
    if(current_bar <= m_last_processed_bar || current_bar > closed_limit)
       return false;
@@ -249,7 +251,6 @@ bool CDivergenceEngine::ProcessBar(const int current_bar,
 
             if(distance >= m_min_distance && distance <= m_max_distance)
               {
-               // Regular Bearish: Higher High in Price, Lower High in Osc
                if(curr.price > prev.price && curr.osc_value < prev.osc_value)
                  {
                   if(m_filter_mode == DIV_FILTER_BOTH || m_filter_mode == DIV_FILTER_REGULAR_ONLY)
@@ -261,7 +262,6 @@ bool CDivergenceEngine::ProcessBar(const int current_bar,
                      out_event.prev_pivot   = prev;
                     }
                  }
-               // Hidden Bearish: Lower High in Price, Higher High in Osc
                else
                   if(curr.price < prev.price && curr.osc_value > prev.osc_value)
                     {
@@ -307,7 +307,6 @@ bool CDivergenceEngine::ProcessBar(const int current_bar,
 
             if(distance >= m_min_distance && distance <= m_max_distance)
               {
-               // Regular Bullish: Lower Low in Price, Higher Low in Osc
                if(curr.price < prev.price && curr.osc_value > prev.osc_value)
                  {
                   if(m_filter_mode == DIV_FILTER_BOTH || m_filter_mode == DIV_FILTER_REGULAR_ONLY)
@@ -319,7 +318,6 @@ bool CDivergenceEngine::ProcessBar(const int current_bar,
                      out_event.prev_pivot   = prev;
                     }
                  }
-               // Hidden Bullish: Higher Low in Price, Lower Low in Osc
                else
                   if(curr.price > prev.price && curr.osc_value < prev.osc_value)
                     {
