@@ -2,13 +2,13 @@
 
 ## Institutional Fractal Adaptive Moving Average (John Ehlers & Sevcik FDI), Heikin Ashi, MTF Fast-Path & D/Alpha Diagnostics
 
-**Enterprise Apex Edition — Centralized Fractal Engine (`v2.00`), Zero-Heap & Thread-Safe Filter for MetaTrader 5**
+**Enterprise Apex Edition — Unified Centralized Fractal Engine (`v2.10`), Zero-Heap & Thread-Safe Filter for MetaTrader 5**
 
 ---
 
 ## 1. Executive Summary & Architecture Overview
 
-**FRAMA Pro (v1.10)** is an adaptive trend-following moving average for MetaTrader 5 built upon John Ehlers' Fractal Adaptive Moving Average (FRAMA) and expanded with our centralized **Sevcik Fractal Dimension** models.
+**FRAMA Pro (v1.10)** is an adaptive trend-following moving average for MetaTrader 5 built upon John Ehlers' Fractal Adaptive Moving Average (FRAMA) and powered by our unified **Central Fractal Engine (`Fractal_Engine.mqh v2.10`)**.
 
 Conventional moving averages suffer from an inescapable lag-versus-smoothness tradeoff because market price series are non-stationary. **FRAMA Pro** resolves this by measuring local temporal self-similarity (Fractal Dimension $D \in [1.0, 2.0]$) on every bar and dynamically modulating an exponential smoothing constant $\alpha \in [0.01, 1.0]$. In clean directional trends ($D \to 1.0$), FRAMA tracks price almost tick-for-tick ($\alpha \to 1.0$); in sideways congestion ($D \to 2.0$), bandwidth collapses ($\alpha \to 0.01$), keeping the filter flat and immune to whipsaws.
 
@@ -16,11 +16,11 @@ Conventional moving averages suffer from an inescapable lag-versus-smoothness tr
 ┌───────────────────────────────────────────────────────────────────────────────┐
 │                      FRAMA PRO 3-TIER COMPONENT ARCHITECTURE                  │
 ├───────────────────────────────────────────────────────────────────────────────┤
-│ 1. Fractal_Engine.mqh (v2.00)     • FDI_EHLERS_CLASSIC (High/Low Box-Count)   │
-│                                   • FDI_NORMALIZED_BROWNIAN (D=1.50 Baseline) │
-│                                   • FDI_CANONICAL_SEVCIK (Chaos* Suite Match) │
+│ 1. Fractal_Engine.mqh (v2.10)     • FDI_EHLERS_CLASSIC (High/Low Box-Count)   │
+│                                   • FDI_SEVCIK_BROWNIAN (D=1.50 Baseline)     │
+│                                   • FDI_SEVCIK_CANONICAL (Chaos* Suite Match) │
 ├───────────────────────────────────────────────────────────────────────────────┤
-│ 2. FRAMA_Calculator.mqh (v2.00)   • Polymorphic Standard & Single-Pass HA     │
+│ 2. FRAMA_Calculator.mqh (v2.10)   • Polymorphic Standard & Single-Pass HA     │
 │                                   • Ehlers Exponential Alpha exp(-4.6·(D-1))  │
 │                                   • OHLC, Diagnostic & Array Calculation APIs │
 ├───────────────────────────────────────────────────────────────────────────────┤
@@ -88,7 +88,7 @@ For the two half-segments to contain an **exact, symmetric integer number of bar
 Substituting the two-scale ratio into the scaling law yields:
 $$D = \frac{\ln(N_1 + N_2) - \ln(N_3)}{\ln(2)}$$
 
-`Fractal_Engine.mqh (v2.00)` applies the algebraic identity $\ln(A) - \ln(B) = \ln(A / B)$ to cut transcendental `MathLog()` calls in half, precomputes `m_inv_period`, `m_inv_half_period`, and `m_inv_ln2 = 1.0 / ln(2)` inside `Init()`, and derives `HH3`/`LL3` in $O(1)$ from the already-scanned half-extrema:
+`Fractal_Engine.mqh (v2.10)` applies the algebraic identity $\ln(A) - \ln(B) = \ln(A / B)$ to cut transcendental `MathLog()` calls in half, precomputes `m_inv_eff_period`, `m_inv_half_period`, and `m_inv_ln2 = 1.0 / ln(2)` inside `Init()`, and derives `HH3`/`LL3` in $O(1)$ from the already-scanned half-extrema:
 $$D = \max\left(1.0,\; \min\left(2.0,\; \ln\left(\frac{N_1 + N_2}{N_3}\right) \cdot \frac{1}{\ln(2)}\right)\right)$$
 
 If any segment range is flat ($N_1 \le 10^{-12}$ or $N_2 \le 10^{-12}$ or $N_3 \le 10^{-12}$), the engine preserves the prior valid `prev_d` (defaulting to `1.0` at startup), eliminating `MathLog(<= 0)` domain errors.
@@ -98,10 +98,10 @@ If any segment range is flat ($N_1 \le 10^{-12}$ or $N_2 \le 10^{-12}$ or $N_3 \
 When a Sevcik mode is chosen, `CFractalEngine` projects the 1-D applied price series $P_k$ ($k = 0 \dots N-1$) onto the unit square $[0, 1] \times [0, 1]$ and computes Euclidean curve length $L$:
 $$L = \sum_{k=1}^{N-1} \sqrt{\left(\frac{1}{N - 1}\right)^2 + \left(\frac{P_k - P_{k-1}}{P_{\max} - P_{\min}}\right)^2}$$
 
-- **`FRAMA_SEVCIK_BROWNIAN` (`FDI_NORMALIZED_BROWNIAN`):**
+- **`FRAMA_SEVCIK_BROWNIAN` (`FDI_SEVCIK_BROWNIAN`):**
   $$D = 1.0 + \frac{\ln(L)}{\ln(N - 1)}$$
   Scale-invariant formulation where pure Brownian Random Walk converges to $D = 1.50$ regardless of window length $N$.
-- **`FRAMA_SEVCIK_CANONICAL` (`FDI_CANONICAL_SEVCIK`):**
+- **`FRAMA_SEVCIK_CANONICAL` (`FDI_SEVCIK_CANONICAL`):**
   $$D = 1.0 + \frac{\ln(L)}{\ln(2 \cdot (N - 1))}$$
   Exact Sevcik (1998) formulation matching `ChaosWeightedRSI_Pro` and `ChaosWeightedStochastic_Pro` for cross-indicator diagnostics.
 
@@ -128,13 +128,15 @@ In `CFRAMACalculator_HA`, `CHeikinAshi_Calculator` computes HA OHLC candles once
 
 ## 3. Mode Matrices & Adaptive Filter Mechanics
 
-### 3.1. Fractal Dimension Method Comparison (`ENUM_FRAMA_CALC_MODE`)
+### 3.1. Unified Fractal Dimension Method Mapping (`ENUM_FRAMA_CALC_MODE` to `ENUM_FDI_METHOD`)
 
-| Mode Enum | Engine Method | Input Series | Period Rule | Random Walk Baseline ($D$ / $\alpha$) | Primary Advantage |
+`FRAMA_Calculator.mqh (v2.10)` maps its 3 user-selectable `ENUM_FRAMA_CALC_MODE` options 1:1 onto the unified `ENUM_FDI_METHOD` constants in `Fractal_Engine.mqh (v2.10)` (which also maintains `#define` aliases for legacy callers):
+
+| FRAMA Mode (`ENUM_FRAMA_CALC_MODE`) | Central Engine Method (`ENUM_FDI_METHOD`) | Input Series | Period Rule | Random Walk Baseline ($D$ / $\alpha$) | Primary Advantage |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `FRAMA_EHLERS_CLASSIC` | `FDI_EHLERS_CLASSIC` | `High[]` & `Low[]` (OHLC) | Even integer (`>= 2`, auto-even) | $D \approx 1.50$ / $\alpha \approx 0.100$ | True Ehlers specification; captures intrabar wick volatility |
-| `FRAMA_SEVCIK_BROWNIAN` | `FDI_NORMALIZED_BROWNIAN` | 1-D `Price[]` | Any integer (`>= 5`) | $D = 1.50$ / $\alpha = 0.100$ | Scale-invariant across any $N$; ideal for 1-D array signals |
-| `FRAMA_SEVCIK_CANONICAL` | `FDI_CANONICAL_SEVCIK` | 1-D `Price[]` | Any integer (`>= 5`) | $D \approx 1.398$ at $N=16$ / $\alpha \approx 0.160$ | Identical FDI engine to `ChaosWeightedRSI` & `ChaosWeightedStoch` |
+| `FRAMA_EHLERS_CLASSIC` | `FDI_EHLERS_CLASSIC` (`= 3`) | `High[]` & `Low[]` (OHLC) | Even integer (`>= 2`, auto-even) | $D \approx 1.50$ / $\alpha \approx 0.100$ | True Ehlers specification; captures intrabar wick volatility |
+| `FRAMA_SEVCIK_BROWNIAN` | `FDI_SEVCIK_BROWNIAN` (`= 0`) | 1-D `Price[]` | Any integer (`>= 5`) | $D = 1.50$ / $\alpha = 0.100$ | Scale-invariant across any $N$; ideal for 1-D array signals |
+| `FRAMA_SEVCIK_CANONICAL` | `FDI_SEVCIK_CANONICAL` (`= 1`) | 1-D `Price[]` | Any integer (`>= 5`) | $D \approx 1.398$ at $N=16$ / $\alpha \approx 0.160$ | Identical FDI engine to `ChaosWeightedRSI` & `ChaosWeightedStoch` |
 
 ### 3.2. Line Coloring Modes (`ENUM_FRAMA_COLOR_MODE`)
 
@@ -185,7 +187,7 @@ When `InpTimeframe > Period()`, `FRAMA_Pro.mq5` activates the synchronized 2026 
 ### === FRAMA Core Settings ===
 
 - **`InpCalcMode`** (*default: `FRAMA_EHLERS_CLASSIC`*): Fractal dimension computation model (`FRAMA_EHLERS_CLASSIC`, `FRAMA_SEVCIK_BROWNIAN`, or `FRAMA_SEVCIK_CANONICAL`).
-- **`InpPeriod`** (*default: `16`*, *min: `2` for Ehlers, `5` for Sevcik*): Lookback period $N$. Automatically rounded up to the next even integer when `FRAMA_EHLERS_CLASSIC` is selected with an odd number.
+- **`InpPeriod`** (*default: `16`*, *min: `2` for Ehlers, `5` for Sevcik*): Lookback period $N$. Automatically rounded up to the next even integer when `FRAMA_EHLERS_CLASSIC` is selected with an odd number. Equivalent to `InpDisorderLength` in the `ChaosWeighted*` suite.
 - **`InpSourcePrice`** (*default: `PRICE_MEDIAN_STD`*): Applied price source (`ENUM_APPLIED_PRICE_HA_ALL`). Defaults to `PRICE_MEDIAN_STD` (`(H+L)/2`) per Ehlers' original specification, and supports all 7 Standard and 7 Heikin Ashi applied prices.
 
 ### === Visual Settings ===
@@ -224,8 +226,8 @@ When `InpTimeframe > Period()`, `FRAMA_Pro.mq5` activates the synchronized 2026 
 
 ### 6.2. Playbook 2: Cross-Suite Calibration with `ChaosWeighted*` Oscillators
 
-- Set `InpCalcMode = FRAMA_SEVCIK_CANONICAL` and match `InpPeriod` to `InpDisorderLength` (`20`) of `ChaosWeightedRSI_Pro` or `ChaosWeightedStochastic_Pro`.
-- Both main-chart trend filtering and subwindow oscillator damping now operate on the exact same Sevcik (1998) Fractal Dimension curve, enabling unified regime-gating rules in automated EAs.
+- Set `InpCalcMode = FRAMA_SEVCIK_CANONICAL` and match `InpPeriod` to `InpDisorderLength` (`20`) of `ChaosWeightedRSI_Pro` or `ChaosWeightedStochastic_Pro` (configured with `FDI_SEVCIK_CANONICAL`), or match both to Ehlers (`FRAMA_EHLERS_CLASSIC` + `FDI_EHLERS_CLASSIC`).
+- Both main-chart trend filtering and subwindow oscillator damping now operate on the exact same Fractal Dimension curve, enabling unified regime-gating rules in automated EAs.
 
 ### 6.3. Playbook 3: Multi-Timeframe Dynamic Trailing Baseline
 
