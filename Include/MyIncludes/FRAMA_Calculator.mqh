@@ -4,8 +4,8 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "2.00" // Refactored to Delegate All Fractal Geometry to Central CFractalEngine v2.00
-#property description "Calculation engine for FRAMA powered by centralized CFractalEngine (Ehlers & Sevcik)."
+#property version     "2.10" // Aligned with Unified CFractalEngine v2.10 (FDI_SEVCIK_* / FDI_EHLERS_*)
+#property description "Calculation engine for FRAMA powered by centralized CFractalEngine v2.10."
 
 #ifndef FRAMA_CALCULATOR_MQH
 #define FRAMA_CALCULATOR_MQH
@@ -18,9 +18,9 @@
 #define ENUM_FRAMA_CALC_MODE_DEFINED
 enum ENUM_FRAMA_CALC_MODE
   {
-   FRAMA_EHLERS_CLASSIC,    // John Ehlers Classic (High/Low Dual-Segment Box Ratio)
-   FRAMA_SEVCIK_BROWNIAN,   // Sevcik Fractal Engine (Normalized Brownian, D=1.50 Baseline)
-   FRAMA_SEVCIK_CANONICAL   // Sevcik Fractal Engine (Canonical 1998, Matches Chaos* Suite)
+   FRAMA_EHLERS_CLASSIC,    // Ehlers Classic (High/Low Dual-Segment Box Ratio)
+   FRAMA_SEVCIK_BROWNIAN,   // Sevcik Brownian (Normalized, D=1.50 Baseline)
+   FRAMA_SEVCIK_CANONICAL   // Sevcik Canonical 1998 (Matches Chaos* Suite)
   };
 #endif
 
@@ -117,10 +117,10 @@ bool CFRAMACalculator::Init(const int period, const ENUM_FRAMA_CALC_MODE calc_mo
    switch(m_calc_mode)
      {
       case FRAMA_SEVCIK_BROWNIAN:
-         fdi_method = FDI_NORMALIZED_BROWNIAN;
+         fdi_method = FDI_SEVCIK_BROWNIAN;
          break;
       case FRAMA_SEVCIK_CANONICAL:
-         fdi_method = FDI_CANONICAL_SEVCIK;
+         fdi_method = FDI_SEVCIK_CANONICAL;
          break;
       case FRAMA_EHLERS_CLASSIC:
       default:
