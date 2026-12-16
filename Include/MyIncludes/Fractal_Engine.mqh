@@ -5,22 +5,27 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "2.00" // Enterprise Edition: Unified Sevcik FDI & Ehlers Dual-Segment Box-Counting
+#property version     "2.10" // Unified FDI_SEVCIK_* / FDI_EHLERS_* Enum Naming & 100% Backward Compatible Aliases
 #property description "Core DSP engine for Fractal Dimension, Chaos Ratio, and Hurst Exponent calculations."
 
 #ifndef FRACTAL_ENGINE_MQH
 #define FRACTAL_ENGINE_MQH
 
-//--- Method Enumeration for Fractal Dimension Scaling
+//--- Unified Method Enumeration for Fractal Dimension Scaling
 #ifndef ENUM_FDI_METHOD_DEFINED
 #define ENUM_FDI_METHOD_DEFINED
 enum ENUM_FDI_METHOD
   {
-   FDI_NORMALIZED_BROWNIAN, // Pure Brownian Scale (D = 1.50 at Random Walk for ANY N)
-   FDI_CANONICAL_SEVCIK,    // Unbiased Sevcik 1998 (Matches Chaos* Suite Legacy)
-   FDI_RETAIL_CLASSIC,      // Legacy Retail Approximation (with +ln(2) numerator shift)
-   FDI_EHLERS_CLASSIC       // John Ehlers Box-Counting Ratio (Even N, High/Low Dual-Segment)
+   FDI_SEVCIK_BROWNIAN  = 0, // Sevcik Brownian (Normalized, D=1.50 Baseline)
+   FDI_SEVCIK_CANONICAL = 1, // Sevcik Canonical 1998 (Original Chaos* Suite)
+   FDI_SEVCIK_RETAIL    = 2, // Sevcik Retail (Legacy +ln(2) Approximation)
+   FDI_EHLERS_CLASSIC   = 3  // Ehlers Classic (High/Low Dual-Segment Box Ratio)
   };
+
+//--- Backward-Compatible Legacy Aliases (Preserves Compilation of Older Callers)
+#define FDI_NORMALIZED_BROWNIAN FDI_SEVCIK_BROWNIAN
+#define FDI_CANONICAL_SEVCIK    FDI_SEVCIK_CANONICAL
+#define FDI_RETAIL_CLASSIC      FDI_SEVCIK_RETAIL
 #endif
 
 //+==================================================================+
@@ -40,9 +45,10 @@ private:
    double            m_log_denom;
    double            m_inv_log_denom;
 
-   // Precalculated Ehlers ALU Invariants
+   // Precalculated Ehlers & Shared Log ALU Invariants
    double            m_inv_eff_period;
    double            m_inv_half_period;
+   double            m_ln2;
    double            m_inv_ln2;
 
    double            CalculatePathLengthHL(const int idx, const int length,
@@ -58,7 +64,7 @@ public:
                      CFractalEngine(void);
                     ~CFractalEngine(void) {};
 
-   bool              Init(const int period, const ENUM_FDI_METHOD method = FDI_NORMALIZED_BROWNIAN);
+   bool              Init(const int period, const ENUM_FDI_METHOD method = FDI_SEVCIK_BROWNIAN);
    int               GetPeriod(void)          const { return m_period; }
    int               GetEffectivePeriod(void) const { return m_eff_period; }
    ENUM_FDI_METHOD   GetMethod(void)          const { return m_method; }
@@ -84,13 +90,14 @@ CFractalEngine::CFractalEngine(void) :
    m_period(30),
    m_eff_period(30),
    m_half_period(15),
-   m_method(FDI_NORMALIZED_BROWNIAN),
+   m_method(FDI_SEVCIK_BROWNIAN),
    m_diff_x(1.0 / 29.0),
    m_diff_x_sq((1.0 / 29.0) * (1.0 / 29.0)),
    m_log_denom(MathLog(29.0)),
    m_inv_log_denom(1.0 / MathLog(29.0)),
    m_inv_eff_period(1.0 / 30.0),
    m_inv_half_period(1.0 / 15.0),
+   m_ln2(MathLog(2.0)),
    m_inv_ln2(1.0 / MathLog(2.0))
   {
   }
@@ -101,7 +108,8 @@ CFractalEngine::CFractalEngine(void) :
 bool CFractalEngine::Init(const int period, const ENUM_FDI_METHOD method)
   {
    m_method  = method;
-   m_inv_ln2 = 1.0 / MathLog(2.0);
+   m_ln2     = MathLog(2.0);
+   m_inv_ln2 = 1.0 / m_ln2;
 
    if(m_method == FDI_EHLERS_CLASSIC)
      {
@@ -122,7 +130,7 @@ bool CFractalEngine::Init(const int period, const ENUM_FDI_METHOD method)
    m_diff_x    = 1.0 / (double)(m_eff_period - 1);
    m_diff_x_sq = m_diff_x * m_diff_x;
 
-   if(m_method == FDI_NORMALIZED_BROWNIAN)
+   if(m_method == FDI_SEVCIK_BROWNIAN)
       m_log_denom = MathLog((double)(m_eff_period - 1));
    else
       m_log_denom = MathLog(2.0 * (double)(m_eff_period - 1));
@@ -137,13 +145,13 @@ bool CFractalEngine::Init(const int period, const ENUM_FDI_METHOD method)
 //+------------------------------------------------------------------+
 double CFractalEngine::GetTheoreticalRandomWalkD(void) const
   {
-   if(m_method == FDI_NORMALIZED_BROWNIAN || m_method == FDI_EHLERS_CLASSIC)
+   if(m_method == FDI_SEVCIK_BROWNIAN || m_method == FDI_EHLERS_CLASSIC)
       return 1.50;
 
-   if(m_method == FDI_CANONICAL_SEVCIK)
+   if(m_method == FDI_SEVCIK_CANONICAL)
       return 1.0 + (0.5 * MathLog((double)(m_eff_period - 1)) * m_inv_log_denom);
 
-   return 1.0 + ((0.5 * MathLog((double)(m_eff_period - 1)) + MathLog(2.0)) * m_inv_log_denom);
+   return 1.0 + ((0.5 * MathLog((double)(m_eff_period - 1)) + m_ln2) * m_inv_log_denom);
   }
 
 //+------------------------------------------------------------------+
@@ -233,13 +241,13 @@ double CFractalEngine::CalculatePathLengthHL(const int idx, const int length,
 double CFractalEngine::CalculateEhlersPoint1D(const int idx, const int length,
       const double &price_series[], const double prev_d) const
   {
-   int eff_len  = ((length & 1) != 0) ? (length + 1) : length;
+   int eff_len = ((length & 1) != 0) ? (length + 1) : length;
    if(eff_len < 2 || idx < eff_len - 1)
       return MathMax(1.0, MathMin(2.0, prev_d));
 
-   int half_len   = eff_len / 2;
-   int win_start  = idx - eff_len + 1;
-   int mid_start  = idx - half_len + 1;
+   int half_len  = eff_len / 2;
+   int win_start = idx - eff_len + 1;
+   int mid_start = idx - half_len + 1;
 
    double hh1 = price_series[mid_start];
    double ll1 = price_series[mid_start];
@@ -289,7 +297,7 @@ double CFractalEngine::CalculateEhlersPointHL(const int idx, const int length,
       const double &high_series[], const double &low_series[],
       const double prev_d) const
   {
-   int eff_len  = ((length & 1) != 0) ? (length + 1) : length;
+   int eff_len = ((length & 1) != 0) ? (length + 1) : length;
    if(eff_len < 2 || idx < eff_len - 1)
       return MathMax(1.0, MathMin(2.0, prev_d));
 
@@ -344,7 +352,7 @@ double CFractalEngine::CalculateEhlersPointHL(const int idx, const int length,
 double CFractalEngine::ScaleChaos(const double fdi) const
   {
    double chaos;
-   if(m_method == FDI_EHLERS_CLASSIC || m_method == FDI_NORMALIZED_BROWNIAN)
+   if(m_method == FDI_EHLERS_CLASSIC || m_method == FDI_SEVCIK_BROWNIAN)
       chaos = fdi - 1.0;
    else
       chaos = (fdi - 1.0) * 2.0;
@@ -363,16 +371,16 @@ double CFractalEngine::CalculateFDIPoint(const int idx, const int length, const 
    double path_length = CalculatePathLength(idx, length, price_series);
    double ln_L = MathLog(path_length);
 
-   if(m_method == FDI_NORMALIZED_BROWNIAN || m_method == FDI_CANONICAL_SEVCIK)
+   if(m_method == FDI_SEVCIK_BROWNIAN || m_method == FDI_SEVCIK_CANONICAL)
      {
       double inv_denom = (length == m_eff_period) ? m_inv_log_denom :
-                         ((m_method == FDI_NORMALIZED_BROWNIAN) ? (1.0 / MathLog((double)(length - 1))) : (1.0 / MathLog(2.0 * (double)(length - 1))));
+                         ((m_method == FDI_SEVCIK_BROWNIAN) ? (1.0 / MathLog((double)(length - 1))) : (1.0 / MathLog(2.0 * (double)(length - 1))));
       return 1.0 + (ln_L * inv_denom);
      }
 
-// Legacy Retail
+// FDI_SEVCIK_RETAIL
    double inv_denom = (length == m_eff_period) ? m_inv_log_denom : (1.0 / MathLog(2.0 * (double)(length - 1)));
-   return 1.0 + ((ln_L + MathLog(2.0)) * inv_denom);
+   return 1.0 + ((ln_L + m_ln2) * inv_denom);
   }
 
 //+------------------------------------------------------------------+
@@ -388,15 +396,15 @@ double CFractalEngine::CalculateFDIPointHL(const int idx, const int length,
    double path_length = CalculatePathLengthHL(idx, length, high_series, low_series);
    double ln_L = MathLog(path_length);
 
-   if(m_method == FDI_NORMALIZED_BROWNIAN || m_method == FDI_CANONICAL_SEVCIK)
+   if(m_method == FDI_SEVCIK_BROWNIAN || m_method == FDI_SEVCIK_CANONICAL)
      {
       double inv_denom = (length == m_eff_period) ? m_inv_log_denom :
-                         ((m_method == FDI_NORMALIZED_BROWNIAN) ? (1.0 / MathLog((double)(length - 1))) : (1.0 / MathLog(2.0 * (double)(length - 1))));
+                         ((m_method == FDI_SEVCIK_BROWNIAN) ? (1.0 / MathLog((double)(length - 1))) : (1.0 / MathLog(2.0 * (double)(length - 1))));
       return 1.0 + (ln_L * inv_denom);
      }
 
    double inv_denom = (length == m_eff_period) ? m_inv_log_denom : (1.0 / MathLog(2.0 * (double)(length - 1)));
-   return 1.0 + ((ln_L + MathLog(2.0)) * inv_denom);
+   return 1.0 + ((ln_L + m_ln2) * inv_denom);
   }
 
 //+------------------------------------------------------------------+
