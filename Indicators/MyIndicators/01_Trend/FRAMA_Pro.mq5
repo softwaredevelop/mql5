@@ -3,7 +3,7 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "1.00" // Dual-Mode FRAMA (Ehlers Box-Counting & Sevcik FDI), HA, MTF Fast-Path & Diagnostics
+#property version     "1.10" // Powered by Centralized CFractalEngine v2.00 + FRAMA_Calculator v2.00
 #property description "Fractal Adaptive Moving Average (FRAMA) by John Ehlers + Sevcik Fractal Engine Modes."
 #property description "Features Heikin Ashi support, Two-Pointer MTF Fast-Path & Data Window D/Alpha diagnostics."
 
