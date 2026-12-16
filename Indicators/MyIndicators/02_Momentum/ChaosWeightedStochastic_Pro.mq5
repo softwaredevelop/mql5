@@ -3,8 +3,8 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "2.00" // Enterprise Apex: Unified CDivergenceEngine, Zero-Heap Stack Engine & Resilient MTF
-#property description "Chaos-Weighted Stochastic Oscillator with Sevcik Fractal Modulation, MTF Fast-Path & Non-Repainting Divergences."
+#property version     "3.00" // Multi-Method CFractalEngine v2.10 (Sevcik Canonical/Brownian & Ehlers Box-Counting)
+#property description "Chaos-Weighted Stochastic Oscillator with Multi-Method Fractal Engine, MTF Fast-Path & Non-Repainting Divergences."
 #property description "Combines Fast Stochastic responsiveness in trends with Slow Stochastic noise immunity in chop."
 
 //--- Indicator Window and Plot Properties ---
@@ -14,9 +14,11 @@
 
 #property indicator_minimum 0.0
 #property indicator_maximum 100.0
-#property indicator_level1  20.0
-#property indicator_level2  50.0
-#property indicator_level3  80.0
+#property indicator_level1  10.0
+#property indicator_level2  20.0
+#property indicator_level3  50.0
+#property indicator_level2  80.0
+#property indicator_level3  90.0
 #property indicator_levelcolor clrSilver
 #property indicator_levelstyle STYLE_DOT
 
@@ -41,50 +43,51 @@
 
 //--- Input Parameters ---
 input group "=== Timeframe Settings ==="
-input ENUM_TIMEFRAMES       InpTimeframe          = PERIOD_CURRENT;    // Calculation Timeframe (Current or HTF)
-input int                   InpInstanceID         = 1;                 // Unique Indicator Instance ID
+input ENUM_TIMEFRAMES       InpTimeframe          = PERIOD_CURRENT;       // Calculation Timeframe (Current or HTF)
+input int                   InpInstanceID         = 1;                    // Unique Indicator Instance ID
 
 input group "=== Stochastic & Chaos Settings ==="
-input int                   InpKPeriod            = 14;                // %K Lookback Period
-input int                   InpSlowingPeriod      = 3;                 // Base Slowing Factor (Alpha Base)
-input int                   InpDPeriod            = 3;                 // %D Signal Line Period
-input ENUM_MA_TYPE          InpDMAType            = SMA;               // %D Signal MA Method
-input int                   InpDisorderLength     = 20;                // Disorder Lookback (FDI Period)
-input double                InpSensitivity        = 1.0;               // Chaos Dampening Sensitivity (0.1 - 5.0)
-input ENUM_CANDLE_SOURCE    InpCandleSource       = CANDLE_STANDARD;   // Candle Source (Standard vs Heikin Ashi)
-input int                   InpHistoryBars        = 1000;              // History Bars Limit (0 = Full Chart)
+input int                   InpKPeriod            = 14;                   // %K Lookback Period
+input int                   InpSlowingPeriod      = 3;                    // Base Slowing Factor (Alpha Base)
+input int                   InpDPeriod            = 3;                    // %D Signal Line Period
+input ENUM_MA_TYPE          InpDMAType            = SMA;                  // %D Signal MA Method
+input ENUM_FDI_METHOD       InpFDIMethod          = FDI_SEVCIK_CANONICAL; // Fractal Dimension Method (Sevcik / Ehlers)
+input int                   InpDisorderLength     = 20;                   // Disorder Lookback (FDI Period)
+input double                InpSensitivity        = 1.0;                  // Chaos Dampening Sensitivity (0.1 - 5.0)
+input ENUM_CANDLE_SOURCE    InpCandleSource       = CANDLE_STANDARD;      // Candle Source (Standard vs Heikin Ashi)
+input int                   InpHistoryBars        = 1000;                 // History Bars Limit (0 = Full Chart)
 
 input group "=== %D Signal Line Settings & Visuals ==="
-input bool                  InpShowSignal         = true;              // Display %D Signal Line
-input color                 InpColorD             = clrMagenta;        // %D Signal Color
-input ENUM_LINE_STYLE       InpStyleD             = STYLE_SOLID;       // %D Signal Style
-input int                   InpWidthD             = 2;                 // %D Signal Width
+input bool                  InpShowSignal         = true;                 // Display %D Signal Line
+input color                 InpColorD             = clrMagenta;           // %D Signal Color
+input ENUM_LINE_STYLE       InpStyleD             = STYLE_SOLID;          // %D Signal Style
+input int                   InpWidthD             = 2;                    // %D Signal Width
 
 input group "=== Divergence Engine Settings ==="
-input bool                  InpEnableDivergence   = true;              // Enable Divergence Scanner
-input ENUM_DIV_FILTER_MODE  InpDivMode            = DIV_FILTER_BOTH;   // Divergence Mode (Regular, Hidden, Both)
-input int                   InpPivotLeftBars      = 5;                 // Pivot Left Confirmation Bars
-input int                   InpPivotRightBars     = 3;                 // Pivot Right Confirmation Bars
-input int                   InpMinDistance        = 5;                 // Min Pivot Distance (Bars)
-input int                   InpMaxDistance        = 120;               // Max Pivot Distance (Bars)
-input bool                  InpDrawSubwindowLines = true;              // Draw Divergence Lines on Stochastic Subwindow
-input bool                  InpDrawMainChartLines = true;              // Draw Divergence Lines on Main Price Chart
+input bool                  InpEnableDivergence   = true;                 // Enable Divergence Scanner
+input ENUM_DIV_FILTER_MODE  InpDivMode            = DIV_FILTER_BOTH;      // Divergence Mode (Regular, Hidden, Both)
+input int                   InpPivotLeftBars      = 5;                    // Pivot Left Confirmation Bars
+input int                   InpPivotRightBars     = 3;                    // Pivot Right Confirmation Bars
+input int                   InpMinDistance        = 5;                    // Min Pivot Distance (Bars)
+input int                   InpMaxDistance        = 120;                  // Max Pivot Distance (Bars)
+input bool                  InpDrawSubwindowLines = true;                 // Draw Divergence Lines on Stochastic Subwindow
+input bool                  InpDrawMainChartLines = true;                 // Draw Divergence Lines on Main Price Chart
 
 input group "=== Divergence Visual Settings ==="
-input color                 InpColorRegBull       = clrMediumSeaGreen; // Regular Bullish Divergence Color
-input color                 InpColorRegBear       = clrCrimson;        // Regular Bearish Divergence Color
-input color                 InpColorHidBull       = clrDodgerBlue;     // Hidden Bullish Divergence Color
-input color                 InpColorHidBear       = clrOrangeRed;      // Hidden Bearish Divergence Color
-input int                   InpDivLineWidth       = 1;                 // Divergence Line Width
-input ENUM_LINE_STYLE       InpDivLineStyle       = STYLE_DOT;         // Divergence Line Style
+input color                 InpColorRegBull       = clrMediumSeaGreen;    // Regular Bullish Divergence Color
+input color                 InpColorRegBear       = clrCrimson;           // Regular Bearish Divergence Color
+input color                 InpColorHidBull       = clrDodgerBlue;        // Hidden Bullish Divergence Color
+input color                 InpColorHidBear       = clrOrangeRed;         // Hidden Bearish Divergence Color
+input int                   InpDivLineWidth       = 1;                    // Divergence Line Width
+input ENUM_LINE_STYLE       InpDivLineStyle       = STYLE_DOT;            // Divergence Line Style
 
 //+------------------------------------------------------------------+
 //|                                                                  |
 //+------------------------------------------------------------------+
 input group "=== Visual Settings (Core %K Line) ==="
-input color                 InpColorK             = clrDodgerBlue;     // %K Line Color
-input ENUM_LINE_STYLE       InpStyleK             = STYLE_SOLID;       // %K Line Style
-input int                   InpWidthK             = 2;                 // %K Line Width
+input color                 InpColorK             = clrDodgerBlue;        // %K Line Color
+input ENUM_LINE_STYLE       InpStyleK             = STYLE_SOLID;          // %K Line Style
+input int                   InpWidthK             = 2;                    // %K Line Width
 
 //--- Indicator Output Buffers ---
 double BufferK[];
@@ -254,14 +257,15 @@ int OnInit()
      }
    g_is_mtf_mode = (g_calc_timeframe > Period());
 
-// 2. Validate Core, Signal & Divergence Inputs
+// 2. Validate Core, FDI, Signal & Divergence Inputs
+   int min_fdi = (InpFDIMethod == FDI_EHLERS_CLASSIC) ? 2 : 5;
    if(InpKPeriod < 1 || InpSlowingPeriod < 1 || InpDPeriod < 1 ||
-      InpDisorderLength < 5 || InpSensitivity <= 0.0 ||
+      InpDisorderLength < min_fdi || InpSensitivity <= 0.0 ||
       InpHistoryBars < 0 || InpInstanceID < 1 ||
       InpPivotLeftBars < 1 || InpPivotRightBars < 1 ||
       InpMinDistance < 2 || InpMaxDistance <= InpMinDistance)
      {
-      Print("Critical Error: Invalid Chaos Weighted Stochastic, Signal, or Divergence parameters.");
+      Print("Critical Error: Invalid Chaos Weighted Stochastic, FDI, Signal, or Divergence parameters.");
       return INIT_PARAMETERS_INCORRECT;
      }
 
@@ -275,16 +279,31 @@ int OnInit()
    PlotIndexSetDouble(0, PLOT_EMPTY_VALUE, EMPTY_VALUE);
    PlotIndexSetDouble(1, PLOT_EMPTY_VALUE, EMPTY_VALUE);
 
-// 4. Configure Plot Visuals & Explicit Levels
+// 4. Initialize Core Engines
+   if(!g_calc.Init(InpKPeriod, InpSlowingPeriod, InpDPeriod, InpDMAType,
+                   InpDisorderLength, InpSensitivity, InpCandleSource, InpFDIMethod))
+     {
+      Print("Critical Error: Failed to initialize CChaosWeightedStochastic_Calculator.");
+      return INIT_FAILED;
+     }
+
+   if(InpEnableDivergence)
+      g_divergence_engine.Init(InpPivotLeftBars, InpPivotRightBars, InpMinDistance, InpMaxDistance, InpDivMode);
+
+   int eff_fdi = g_calc.GetEffectiveFDIPeriod();
+
+// 5. Configure Plot Visuals & Explicit Levels
    IndicatorSetInteger(INDICATOR_DIGITS, 2);
    IndicatorSetDouble(INDICATOR_MINIMUM, 0.0);
    IndicatorSetDouble(INDICATOR_MAXIMUM, 100.0);
 
-   IndicatorSetInteger(INDICATOR_LEVELS, 3);
-   IndicatorSetDouble(INDICATOR_LEVELVALUE, 0, 20.0);
-   IndicatorSetDouble(INDICATOR_LEVELVALUE, 1, 50.0);
-   IndicatorSetDouble(INDICATOR_LEVELVALUE, 2, 80.0);
-   for(int lvl = 0; lvl < 3; lvl++)
+   IndicatorSetInteger(INDICATOR_LEVELS, 5);
+   IndicatorSetDouble(INDICATOR_LEVELVALUE, 0, 10.0);
+   IndicatorSetDouble(INDICATOR_LEVELVALUE, 1, 20.0);
+   IndicatorSetDouble(INDICATOR_LEVELVALUE, 2, 50.0);
+   IndicatorSetDouble(INDICATOR_LEVELVALUE, 3, 80.0);
+   IndicatorSetDouble(INDICATOR_LEVELVALUE, 4, 90.0);
+   for(int lvl = 0; lvl < 5; lvl++)
      {
       IndicatorSetInteger(INDICATOR_LEVELCOLOR, lvl, clrSilver);
       IndicatorSetInteger(INDICATOR_LEVELSTYLE, lvl, STYLE_DOT);
@@ -310,30 +329,31 @@ int OnInit()
      }
    PlotIndexSetString(1, PLOT_LABEL, StringFormat("Signal %%D(%d)", InpDPeriod));
 
-// 5. Initialize Core Engines
-   if(!g_calc.Init(InpKPeriod, InpSlowingPeriod, InpDPeriod, InpDMAType, InpDisorderLength, InpSensitivity, InpCandleSource))
-     {
-      Print("Critical Error: Failed to initialize CChaosWeightedStochastic_Calculator.");
-      return INIT_FAILED;
-     }
-
-   if(InpEnableDivergence)
-      g_divergence_engine.Init(InpPivotLeftBars, InpPivotRightBars, InpMinDistance, InpMaxDistance, InpDivMode);
-
 // 6. Deterministic Multi-Instance Shortname & Object Prefix
+   string fdi_tag = "";
+   if(InpFDIMethod == FDI_EHLERS_CLASSIC)
+      fdi_tag = " [Ehlers]";
+   else
+      if(InpFDIMethod == FDI_SEVCIK_BROWNIAN)
+         fdi_tag = " [Brownian]";
+      else
+         if(InpFDIMethod == FDI_SEVCIK_RETAIL)
+            fdi_tag = " [Retail]";
+
    string ha_str   = (InpCandleSource == CANDLE_HEIKIN_ASHI) ? " HA" : "";
    string tf_str   = g_is_mtf_mode ? (" [" + EnumToString(g_calc_timeframe) + "]") : "";
    string inst_str = (InpInstanceID > 1) ? StringFormat(" #%d", InpInstanceID) : "";
-   g_indicator_shortname = StringFormat("Chaos Weighted Stoch%s%s(%d,%d,%d)%s",
-                                        ha_str, tf_str, InpKPeriod, InpSlowingPeriod, InpDPeriod, inst_str);
+   g_indicator_shortname = StringFormat("Chaos Weighted Stoch%s%s%s(%d,%d,%d)%s",
+                                        fdi_tag, ha_str, tf_str, InpKPeriod, InpSlowingPeriod, InpDPeriod, inst_str);
    IndicatorSetString(INDICATOR_SHORTNAME, g_indicator_shortname);
 
-   g_prefix = StringFormat("CWSTOCH_%I64d_%s_%d_%d_%d_%d_",
+   g_prefix = StringFormat("CWSTOCH_%I64d_%s_%d_%d_%d_%d_%d_",
                            ChartID(),
                            EnumToString(g_calc_timeframe),
                            InpKPeriod,
                            InpSlowingPeriod,
-                           InpDisorderLength,
+                           eff_fdi,
+                           (int)InpFDIMethod,
                            InpInstanceID);
    ObjectsDeleteAll(0, g_prefix);
 
