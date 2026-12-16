@@ -1,11 +1,11 @@
 //+------------------------------------------------------------------+
 //|                                              FRAMA_Calculator.mqh|
-//|        Fractal Adaptive Moving Average (Ehlers & Sevcik Engines) |
+//|        Fractal Adaptive Moving Average (Central Fractal Engine)  |
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "1.00" // Dual-Mode FRAMA: Ehlers Classic Box-Counting + Central CFractalEngine
-#property description "Calculation engine for FRAMA supporting Ehlers High/Low Box-Counting and Sevcik FDI."
+#property version     "2.00" // Refactored to Delegate All Fractal Geometry to Central CFractalEngine v2.00
+#property description "Calculation engine for FRAMA powered by centralized CFractalEngine (Ehlers & Sevcik)."
 
 #ifndef FRAMA_CALCULATOR_MQH
 #define FRAMA_CALCULATOR_MQH
@@ -32,15 +32,9 @@ class CFRAMACalculator
 protected:
    int                  m_period;
    int                  m_eff_period;
-   int                  m_half_period;
    ENUM_FRAMA_CALC_MODE m_calc_mode;
 
-   // Precomputed ALU Invariants
-   double               m_inv_period;
-   double               m_inv_half_period;
-   double               m_inv_ln2;
-
-   // Embedded Central Fractal Engine (for Sevcik modes)
+   // Embedded Central Fractal Engine
    CFractalEngine       m_fractal_engine;
 
    // Persistent Working & State Buffers (Chronological Indexing)
@@ -89,11 +83,7 @@ public:
 CFRAMACalculator::CFRAMACalculator(void) :
    m_period(16),
    m_eff_period(16),
-   m_half_period(8),
-   m_calc_mode(FRAMA_EHLERS_CLASSIC),
-   m_inv_period(1.0 / 16.0),
-   m_inv_half_period(1.0 / 8.0),
-   m_inv_ln2(1.0 / MathLog(2.0))
+   m_calc_mode(FRAMA_EHLERS_CLASSIC)
   {
    ArraySetAsSeries(m_price, false);
    ArraySetAsSeries(m_high,  false);
@@ -117,33 +107,32 @@ CFRAMACalculator::~CFRAMACalculator(void)
   }
 
 //+------------------------------------------------------------------+
-//| Initialization (Precomputes ALU Constants & Fractal Engine)      |
+//| Initialization (Delegates All Geometry to CFractalEngine)        |
 //+------------------------------------------------------------------+
 bool CFRAMACalculator::Init(const int period, const ENUM_FRAMA_CALC_MODE calc_mode)
   {
    m_calc_mode = calc_mode;
-   m_inv_ln2   = 1.0 / MathLog(2.0);
 
-   if(m_calc_mode == FRAMA_EHLERS_CLASSIC)
+   ENUM_FDI_METHOD fdi_method;
+   switch(m_calc_mode)
      {
-      m_period          = MathMax(2, period);
-      m_eff_period      = ((m_period & 1) != 0) ? (m_period + 1) : m_period; // Must be even for dual-segment split
-      m_half_period     = m_eff_period / 2;
-      m_inv_period      = 1.0 / (double)m_eff_period;
-      m_inv_half_period = 1.0 / (double)m_half_period;
+      case FRAMA_SEVCIK_BROWNIAN:
+         fdi_method = FDI_NORMALIZED_BROWNIAN;
+         break;
+      case FRAMA_SEVCIK_CANONICAL:
+         fdi_method = FDI_CANONICAL_SEVCIK;
+         break;
+      case FRAMA_EHLERS_CLASSIC:
+      default:
+         fdi_method = FDI_EHLERS_CLASSIC;
+         break;
      }
-   else
-     {
-      m_period          = MathMax(5, period);
-      m_eff_period      = m_period;
-      m_half_period     = m_eff_period / 2;
-      m_inv_period      = 1.0 / (double)m_eff_period;
-      m_inv_half_period = (m_half_period > 0) ? (1.0 / (double)m_half_period) : 1.0;
 
-      ENUM_FDI_METHOD fdi_method = (m_calc_mode == FRAMA_SEVCIK_BROWNIAN) ? FDI_NORMALIZED_BROWNIAN : FDI_CANONICAL_SEVCIK;
-      if(!m_fractal_engine.Init(m_eff_period, fdi_method))
-         return false;
-     }
+   if(!m_fractal_engine.Init(period, fdi_method))
+      return false;
+
+   m_period     = m_fractal_engine.GetPeriod();
+   m_eff_period = m_fractal_engine.GetEffectivePeriod();
 
    return true;
   }
@@ -228,7 +217,7 @@ void CFRAMACalculator::RunCoreLoop(const int rates_total, const int prev_calcula
         }
      }
 
-   int start = (prev_calculated > 0) ? (prev_calculated - 1) : 0;
+   int start       = (prev_calculated > 0) ? (prev_calculated - 1) : 0;
    int first_valid = src_start_index + m_eff_period - 1;
 
    if(prev_calculated == 0)
@@ -285,59 +274,16 @@ void CFRAMACalculator::RunCoreLoop(const int rates_total, const int prev_calcula
          continue;
         }
 
-      // 1. Compute Fractal Dimension D in [1.0, 2.0]
-      double dimen = (i > 0 && m_dimen[i - 1] != EMPTY_VALUE) ? m_dimen[i - 1] : 1.0;
+      // 1. Evaluate Fractal Dimension D in [1.0, 2.0] via Central Engine
+      double prev_d = (i > 0 && m_dimen[i - 1] != EMPTY_VALUE) ? m_dimen[i - 1] : 1.0;
+      double dimen;
 
-      if(m_calc_mode == FRAMA_EHLERS_CLASSIC)
-        {
-         int win_start = i - m_eff_period + 1;
-         int mid_start = i - m_half_period + 1;
-
-         // Segment 1 (Most recent half: [mid_start .. i])
-         double hh1 = use_price_for_hl ? m_price[mid_start] : m_high[mid_start];
-         double ll1 = use_price_for_hl ? m_price[mid_start] : m_low[mid_start];
-         for(int k = mid_start + 1; k <= i; k++)
-           {
-            double h_k = use_price_for_hl ? m_price[k] : m_high[k];
-            double l_k = use_price_for_hl ? m_price[k] : m_low[k];
-            if(h_k > hh1)
-               hh1 = h_k;
-            if(l_k < ll1)
-               ll1 = l_k;
-           }
-
-         // Segment 2 (Older half: [win_start .. mid_start - 1])
-         double hh2 = use_price_for_hl ? m_price[win_start] : m_high[win_start];
-         double ll2 = use_price_for_hl ? m_price[win_start] : m_low[win_start];
-         for(int k = win_start + 1; k < mid_start; k++)
-           {
-            double h_k = use_price_for_hl ? m_price[k] : m_high[k];
-            double l_k = use_price_for_hl ? m_price[k] : m_low[k];
-            if(h_k > hh2)
-               hh2 = h_k;
-            if(l_k < ll2)
-               ll2 = l_k;
-           }
-
-         // Segment 3 (Combined window extremes derived in O(1) from halves)
-         double hh3 = (hh1 > hh2) ? hh1 : hh2;
-         double ll3 = (ll1 < ll2) ? ll1 : ll2;
-
-         double n1 = (hh1 - ll1) * m_inv_half_period;
-         double n2 = (hh2 - ll2) * m_inv_half_period;
-         double n3 = (hh3 - ll3) * m_inv_period;
-
-         if(n1 > 1.0e-12 && n2 > 1.0e-12 && n3 > 1.0e-12)
-           {
-            double raw_d = MathLog((n1 + n2) / n3) * m_inv_ln2;
-            dimen = MathMax(1.0, MathMin(2.0, raw_d));
-           }
-        }
+      if(m_calc_mode == FRAMA_EHLERS_CLASSIC && !use_price_for_hl)
+         dimen = m_fractal_engine.CalculateFDIPointHL(i, m_eff_period, m_high, m_low, prev_d);
       else
-        {
-         double raw_d = m_fractal_engine.CalculateFDIPoint(i, m_eff_period, m_price);
-         dimen = MathMax(1.0, MathMin(2.0, raw_d));
-        }
+         dimen = m_fractal_engine.CalculateFDIPoint(i, m_eff_period, m_price, prev_d);
+
+      dimen = MathMax(1.0, MathMin(2.0, dimen));
 
       // 2. Compute Ehlers Exponential Alpha Modulation: exp(-4.6 * (D - 1.0)) in [0.01, 1.0]
       double alpha = MathExp(-4.6 * (dimen - 1.0));
