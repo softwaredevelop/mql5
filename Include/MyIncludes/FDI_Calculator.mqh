@@ -1,12 +1,12 @@
 //+------------------------------------------------------------------+
 //|                                            FDI_Calculator.mqh    |
-//|      Engine for Fractal Dimension Index (Carlos Sevcik Method).  |
-//|      VERSION 3.10: Full Heikin Ashi & Multi-Price Integration    |
+//|      Engine for Fractal Dimension Index (Sevcik & Ehlers Modes)  |
+//|      VERSION 4.00: Unified CFractalEngine v2.10 Integration      |
 //|                                        Copyright 2026, xxxxxxxx  |
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "3.10" // Enterprise: Added Full Heikin Ashi & Universal Price Pipeline
-#property description "Calculation engine for Fractal Dimension Index delegating to central CFractalEngine."
+#property version     "4.00" // Unified CFractalEngine v2.10 (Sevcik Brownian/Canonical/Retail & Ehlers Box-Counting)
+#property description "Calculation engine for Fractal Dimension Index delegating to central CFractalEngine v2.10."
 
 #ifndef FDI_CALCULATOR_MQH
 #define FDI_CALCULATOR_MQH
@@ -21,11 +21,13 @@ class CFDICalculator
   {
 protected:
    int                       m_period;
+   int                       m_eff_period;
    ENUM_FDI_METHOD           m_method;
    ENUM_APPLIED_PRICE_HA_ALL m_source_type;
 
-   // Persistent Price Buffers
+   // Persistent Working Buffers (Chronological Indexing)
    double                    m_price[];
+   double                    m_dimen[]; // Used strictly for Ehlers flat-bar prev_d tracking
    double                    m_ha_open[], m_ha_high[], m_ha_low[], m_ha_close[];
 
    // Embedded Engines
@@ -40,10 +42,14 @@ public:
                      CFDICalculator(void);
    virtual                  ~CFDICalculator(void);
 
-   bool                      Init(const int period, const ENUM_FDI_METHOD method = FDI_NORMALIZED_BROWNIAN,
+   bool                      Init(const int period, const ENUM_FDI_METHOD method = FDI_SEVCIK_BROWNIAN,
                                   const ENUM_APPLIED_PRICE_HA_ALL source = PRICE_CLOSE_STD);
-   int                       GetPeriod(void) const { return m_period; }
-   double                    GetTheoreticalRandomWalkD(void) const { return m_fractal_engine.GetTheoreticalRandomWalkD(); }
+
+   int                       GetPeriod(void)                  const { return m_period; }
+   int                       GetEffectivePeriod(void)         const { return m_eff_period; }
+   ENUM_FDI_METHOD           GetMethod(void)                  const { return m_method; }
+   int                       GetWarmupBars(void)              const { return m_eff_period - 1; }
+   double                    GetTheoreticalRandomWalkD(void)  const { return m_fractal_engine.GetTheoreticalRandomWalkD(); }
 
    // Main Calculation Method
    void                      Calculate(const int rates_total, const int prev_calculated,
@@ -64,10 +70,12 @@ public:
 //+------------------------------------------------------------------+
 CFDICalculator::CFDICalculator(void) :
    m_period(30),
-   m_method(FDI_NORMALIZED_BROWNIAN),
+   m_eff_period(30),
+   m_method(FDI_SEVCIK_BROWNIAN),
    m_source_type(PRICE_CLOSE_STD)
   {
    ArraySetAsSeries(m_price,    false);
+   ArraySetAsSeries(m_dimen,    false);
    ArraySetAsSeries(m_ha_open,  false);
    ArraySetAsSeries(m_ha_high,  false);
    ArraySetAsSeries(m_ha_low,   false);
@@ -80,6 +88,7 @@ CFDICalculator::CFDICalculator(void) :
 CFDICalculator::~CFDICalculator(void)
   {
    ArrayFree(m_price);
+   ArrayFree(m_dimen);
    ArrayFree(m_ha_open);
    ArrayFree(m_ha_high);
    ArrayFree(m_ha_low);
@@ -91,19 +100,21 @@ CFDICalculator::~CFDICalculator(void)
 //+------------------------------------------------------------------+
 bool CFDICalculator::Init(const int period, const ENUM_FDI_METHOD method, const ENUM_APPLIED_PRICE_HA_ALL source)
   {
-   m_period      = (period < 5) ? 5 : period;
    m_method      = method;
    m_source_type = source;
 
-// Initialize Embedded Central Fractal Engine
-   if(!m_fractal_engine.Init(m_period, m_method))
+// Initialize Embedded Central Fractal Engine (handles min bounds & Ehlers even pairing)
+   if(!m_fractal_engine.Init(period, m_method))
       return false;
+
+   m_period     = m_fractal_engine.GetPeriod();
+   m_eff_period = m_fractal_engine.GetEffectivePeriod();
 
    return true;
   }
 
 //+------------------------------------------------------------------+
-//| Prepare Price Series (Unified Standard / Heikin Ashi)            |
+//| Prepare Price Series (Unified Standard / Single-Pass Heikin Ashi)|
 //+------------------------------------------------------------------+
 bool CFDICalculator::PreparePriceSeries(const int rates_total, const int start_index,
                                         const double &open[], const double &high[],
@@ -151,7 +162,7 @@ bool CFDICalculator::PreparePriceSeries(const int rates_total, const int start_i
                m_price[i] = (m_ha_high[i] + m_ha_low[i]) * 0.5;
                break;
             case PRICE_HA_TYPICAL:
-               m_price[i] = (m_ha_high[i] + m_ha_low[i] + m_ha_close[i]) * 0.333333333333;
+               m_price[i] = (m_ha_high[i] + m_ha_low[i] + m_ha_close[i]) * 0.3333333333333333;
                break;
             case PRICE_HA_WEIGHTED:
                m_price[i] = (m_ha_high[i] + m_ha_low[i] + 2.0 * m_ha_close[i]) * 0.25;
@@ -182,7 +193,7 @@ bool CFDICalculator::PreparePriceSeries(const int rates_total, const int start_i
                m_price[i] = (high[i] + low[i]) * 0.5;
                break;
             case PRICE_TYPICAL_STD:
-               m_price[i] = (high[i] + low[i] + close[i]) * 0.333333333333;
+               m_price[i] = (high[i] + low[i] + close[i]) * 0.3333333333333333;
                break;
             case PRICE_WEIGHTED_STD:
                m_price[i] = (high[i] + low[i] + 2.0 * close[i]) * 0.25;
@@ -206,7 +217,7 @@ void CFDICalculator::Calculate(const int rates_total, const int prev_calculated,
                                const double &low[], const double &close[],
                                double &out_fdi[], const int history_limit)
   {
-   if(rates_total < m_period)
+   if(rates_total < m_eff_period)
       return;
 
    if(ArraySize(out_fdi) != rates_total)
@@ -215,11 +226,31 @@ void CFDICalculator::Calculate(const int rates_total, const int prev_calculated,
       ArraySetAsSeries(out_fdi, false);
      }
 
+   bool is_ehlers = (m_method == FDI_EHLERS_CLASSIC);
+   bool is_ha     = (m_source_type <= PRICE_HA_CLOSE);
+
+   if(is_ehlers && ArraySize(m_dimen) != rates_total)
+     {
+      int old_sz = ArraySize(m_dimen);
+      ArrayResize(m_dimen, rates_total, 2048);
+      ArraySetAsSeries(m_dimen, false);
+
+      if(old_sz == 0 || prev_calculated == 0)
+         ArrayInitialize(m_dimen, EMPTY_VALUE);
+      else
+        {
+         for(int k = old_sz; k < rates_total; k++)
+            m_dimen[k] = EMPTY_VALUE;
+        }
+     }
+
    int start_prep = (prev_calculated > 0) ? (prev_calculated - 1) : 0;
    if(!PreparePriceSeries(rates_total, start_prep, open, high, low, close))
       return;
 
-   int start_index = (prev_calculated > m_period) ? (prev_calculated - 1) : m_period;
+   int warmup      = GetWarmupBars(); // m_eff_period - 1
+   int start_index = (prev_calculated > warmup) ? (prev_calculated - 1) : warmup;
+
    if(history_limit > 0 && prev_calculated == 0)
      {
       int limit_start = rates_total - history_limit;
@@ -230,12 +261,29 @@ void CFDICalculator::Calculate(const int rates_total, const int prev_calculated,
    if(prev_calculated == 0)
      {
       for(int i = 0; i < start_index; i++)
+        {
          out_fdi[i] = EMPTY_VALUE;
+         if(is_ehlers)
+            m_dimen[i] = EMPTY_VALUE;
+        }
      }
 
-   for(int i = start_index; i < rates_total; i++)
+   if(is_ehlers)
      {
-      out_fdi[i] = m_fractal_engine.CalculateFDIPoint(i, m_period, m_price);
+      for(int i = start_index; i < rates_total; i++)
+        {
+         double prev_d = (i > 0 && m_dimen[i - 1] != EMPTY_VALUE) ? m_dimen[i - 1] : 1.0;
+         double fdi    = is_ha ?
+                         m_fractal_engine.CalculateFDIPointHL(i, m_eff_period, m_ha_high, m_ha_low, prev_d) :
+                         m_fractal_engine.CalculateFDIPointHL(i, m_eff_period, high, low, prev_d);
+         m_dimen[i] = fdi;
+         out_fdi[i] = fdi;
+        }
+     }
+   else
+     {
+      for(int i = start_index; i < rates_total; i++)
+         out_fdi[i] = m_fractal_engine.CalculateFDIPoint(i, m_eff_period, m_price);
      }
   }
 
