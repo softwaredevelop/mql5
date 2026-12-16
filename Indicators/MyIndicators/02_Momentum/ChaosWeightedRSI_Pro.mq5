@@ -3,7 +3,7 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "4.00" // Multi-Method CFractalEngine v2.00 (Sevcik Canonical/Brownian & Ehlers Box-Counting)
+#property version     "4.01" // Clean Unified FDI_SEVCIK_* / FDI_EHLERS_* Enum Naming (No Legacy Aliases)
 #property description "Chaos Weighted RSI with Multi-Method Fractal Engine, Modular Signal MA, MTF Fast-Path & Non-Repainting Divergences."
 
 //--- Indicator Window and Plot Properties ---
@@ -56,7 +56,7 @@ input int                       InpInstanceID         = 1;                     /
 
 input group "=== RSI & Chaos Settings ==="
 input int                       InpRSILength          = 14;                    // Base RSI Length
-input ENUM_FDI_METHOD           InpFDIMethod          = FDI_CANONICAL_SEVCIK;  // Fractal Dimension Method (Sevcik / Ehlers)
+input ENUM_FDI_METHOD           InpFDIMethod          = FDI_SEVCIK_CANONICAL;  // Fractal Dimension Method (Sevcik / Ehlers)
 input int                       InpDisorderLength     = 20;                    // Disorder Lookback (FDI Period)
 input double                    InpSensitivity        = 1.0;                   // Chaos Dampening Sensitivity (0.1 - 5.0)
 input ENUM_APPLIED_PRICE_HA_ALL InpPriceSource        = PRICE_CLOSE_STD;       // Applied Price (Standard / Heikin Ashi)
@@ -366,10 +366,10 @@ int OnInit()
    if(InpFDIMethod == FDI_EHLERS_CLASSIC)
       fdi_tag = " [Ehlers]";
    else
-      if(InpFDIMethod == FDI_NORMALIZED_BROWNIAN)
+      if(InpFDIMethod == FDI_SEVCIK_BROWNIAN)
          fdi_tag = " [Brownian]";
       else
-         if(InpFDIMethod == FDI_RETAIL_CLASSIC)
+         if(InpFDIMethod == FDI_SEVCIK_RETAIL)
             fdi_tag = " [Retail]";
 
    string ha_str   = (InpPriceSource <= PRICE_HA_CLOSE) ? " HA" : "";
