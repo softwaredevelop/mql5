@@ -4,8 +4,8 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "3.00" // Multi-Method CFractalEngine v2.00 (Sevcik Canonical/Brownian & Ehlers Box-Counting)
-#property description "Mathematical engine for Chaos-Weighted RSI utilizing unified CFractalEngine v2.00."
+#property version     "3.01" // Clean Unified FDI_SEVCIK_* / FDI_EHLERS_* Enum Naming (No Legacy Aliases)
+#property description "Mathematical engine for Chaos-Weighted RSI utilizing unified CFractalEngine v2.10."
 
 #ifndef CHAOS_WEIGHTED_RSI_CALCULATOR_MQH
 #define CHAOS_WEIGHTED_RSI_CALCULATOR_MQH
@@ -51,7 +51,7 @@ public:
 
    bool                      Init(const int rsi_period, const int fdi_period,
                                   const double sensitivity, const ENUM_APPLIED_PRICE_HA_ALL source,
-                                  const ENUM_FDI_METHOD fdi_method = FDI_CANONICAL_SEVCIK);
+                                  const ENUM_FDI_METHOD fdi_method = FDI_SEVCIK_CANONICAL);
 
    void                      Calculate(const int rates_total, const int prev_calculated,
                                        const double &open[], const double &high[],
@@ -73,7 +73,7 @@ CChaosWeightedRSI_Calculator::CChaosWeightedRSI_Calculator(void) :
    m_eff_fdi_period(20),
    m_sensitivity(1.0),
    m_source_type(PRICE_CLOSE_STD),
-   m_fdi_method(FDI_CANONICAL_SEVCIK),
+   m_fdi_method(FDI_SEVCIK_CANONICAL),
    m_base_alpha(1.0 / 14.0)
   {
    ArraySetAsSeries(m_price,    false);
@@ -312,7 +312,7 @@ void CChaosWeightedRSI_Calculator::Calculate(const int rates_total, const int pr
 
    for(int i = start; i < rates_total; i++)
      {
-      // 1. Evaluate Normalized Chaos Ratio via Central Fractal Engine v2.00
+      // 1. Evaluate Normalized Chaos Ratio via Central Fractal Engine v2.10
       double chaos;
       if(is_ehlers)
         {
