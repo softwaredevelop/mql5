@@ -3,8 +3,8 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "3.10" // Added Dual-Color (Bull > 50 / Bear <= 50) & Monochrome invariant DRAW_COLOR_LINE modes
-#property description "Chaos Weighted RSI with Central Fractal Engine, Modular Signal MA, MTF Fast-Path & Non-Repainting Divergences."
+#property version     "4.00" // Multi-Method CFractalEngine v2.00 (Sevcik Canonical/Brownian & Ehlers Box-Counting)
+#property description "Chaos Weighted RSI with Multi-Method Fractal Engine, Modular Signal MA, MTF Fast-Path & Non-Repainting Divergences."
 
 //--- Indicator Window and Plot Properties ---
 #property indicator_separate_window
@@ -56,6 +56,7 @@ input int                       InpInstanceID         = 1;                     /
 
 input group "=== RSI & Chaos Settings ==="
 input int                       InpRSILength          = 14;                    // Base RSI Length
+input ENUM_FDI_METHOD           InpFDIMethod          = FDI_CANONICAL_SEVCIK;  // Fractal Dimension Method (Sevcik / Ehlers)
 input int                       InpDisorderLength     = 20;                    // Disorder Lookback (FDI Period)
 input double                    InpSensitivity        = 1.0;                   // Chaos Dampening Sensitivity (0.1 - 5.0)
 input ENUM_APPLIED_PRICE_HA_ALL InpPriceSource        = PRICE_CLOSE_STD;       // Applied Price (Standard / Heikin Ashi)
@@ -274,12 +275,13 @@ int OnInit()
    g_is_mtf_mode = (g_calc_timeframe > Period());
 
 // 2. Validate Core, Signal & Divergence Inputs
-   if(InpRSILength < 2 || InpDisorderLength < 5 || InpSensitivity <= 0.0 ||
+   int min_fdi = (InpFDIMethod == FDI_EHLERS_CLASSIC) ? 2 : 5;
+   if(InpRSILength < 2 || InpDisorderLength < min_fdi || InpSensitivity <= 0.0 ||
       InpHistoryBars < 0 || InpSignalPeriod < 1 || InpInstanceID < 1 ||
       InpPivotLeftBars < 1 || InpPivotRightBars < 1 ||
       InpMinDistance < 2 || InpMaxDistance <= InpMinDistance)
      {
-      Print("Critical Error: Invalid Chaos Weighted RSI, Signal, or Divergence parameters.");
+      Print("Critical Error: Invalid Chaos Weighted RSI, FDI, Signal, or Divergence parameters.");
       return INIT_PARAMETERS_INCORRECT;
      }
 
@@ -295,7 +297,25 @@ int OnInit()
    PlotIndexSetDouble(0, PLOT_EMPTY_VALUE, EMPTY_VALUE);
    PlotIndexSetDouble(1, PLOT_EMPTY_VALUE, EMPTY_VALUE);
 
-// 4. Configure Plot Visuals & Explicit Levels
+// 4. Initialize Core Engines
+   if(!g_calc.Init(InpRSILength, InpDisorderLength, InpSensitivity, InpPriceSource, InpFDIMethod))
+     {
+      Print("Critical Error: Failed to initialize CChaosWeightedRSI_Calculator.");
+      return INIT_FAILED;
+     }
+
+   if(InpShowSignal && !g_signal_calculator.Init(InpSignalPeriod, InpSignalType))
+     {
+      Print("Critical Error: Failed to initialize CMovingAverageCalculator for Signal Line.");
+      return INIT_FAILED;
+     }
+
+   if(InpEnableDivergence)
+      g_divergence_engine.Init(InpPivotLeftBars, InpPivotRightBars, InpMinDistance, InpMaxDistance, InpDivMode);
+
+   int eff_fdi = g_calc.GetEffectiveFDIPeriod();
+
+// 5. Configure Plot Visuals & Explicit Levels
    IndicatorSetInteger(INDICATOR_DIGITS, 2);
    IndicatorSetDouble(INDICATOR_MINIMUM, 0.0);
    IndicatorSetDouble(INDICATOR_MAXIMUM, 100.0);
@@ -314,7 +334,7 @@ int OnInit()
    PlotIndexSetInteger(0, PLOT_DRAW_TYPE,  DRAW_COLOR_LINE);
    PlotIndexSetInteger(0, PLOT_LINE_STYLE, InpStyleRSI);
    PlotIndexSetInteger(0, PLOT_LINE_WIDTH, InpWidthRSI);
-   PlotIndexSetString(0,  PLOT_LABEL,      StringFormat("CWRSI(%d,%d)", InpRSILength, InpDisorderLength));
+   PlotIndexSetString(0,  PLOT_LABEL,      StringFormat("CWRSI(%d,%d)", InpRSILength, eff_fdi));
 
    if(InpColorMode == WRSI_COLOR_MONOCHROME)
      {
@@ -341,35 +361,30 @@ int OnInit()
      }
    PlotIndexSetString(1, PLOT_LABEL, StringFormat("Signal(%d)", InpSignalPeriod));
 
-// 5. Initialize Core Engines
-   if(!g_calc.Init(InpRSILength, InpDisorderLength, InpSensitivity, InpPriceSource))
-     {
-      Print("Critical Error: Failed to initialize CChaosWeightedRSI_Calculator.");
-      return INIT_FAILED;
-     }
-
-   if(InpShowSignal && !g_signal_calculator.Init(InpSignalPeriod, InpSignalType))
-     {
-      Print("Critical Error: Failed to initialize CMovingAverageCalculator for Signal Line.");
-      return INIT_FAILED;
-     }
-
-   if(InpEnableDivergence)
-      g_divergence_engine.Init(InpPivotLeftBars, InpPivotRightBars, InpMinDistance, InpMaxDistance, InpDivMode);
-
 // 6. Deterministic Multi-Instance Shortname & Object Prefix
+   string fdi_tag = "";
+   if(InpFDIMethod == FDI_EHLERS_CLASSIC)
+      fdi_tag = " [Ehlers]";
+   else
+      if(InpFDIMethod == FDI_NORMALIZED_BROWNIAN)
+         fdi_tag = " [Brownian]";
+      else
+         if(InpFDIMethod == FDI_RETAIL_CLASSIC)
+            fdi_tag = " [Retail]";
+
    string ha_str   = (InpPriceSource <= PRICE_HA_CLOSE) ? " HA" : "";
    string tf_str   = g_is_mtf_mode ? (" [" + EnumToString(g_calc_timeframe) + "]") : "";
    string inst_str = (InpInstanceID > 1) ? StringFormat(" #%d", InpInstanceID) : "";
-   g_indicator_shortname = StringFormat("Chaos Weighted RSI%s%s(%d,%d)%s",
-                                        ha_str, tf_str, InpRSILength, InpDisorderLength, inst_str);
+   g_indicator_shortname = StringFormat("Chaos Weighted RSI%s%s%s(%d,%d)%s",
+                                        fdi_tag, ha_str, tf_str, InpRSILength, eff_fdi, inst_str);
    IndicatorSetString(INDICATOR_SHORTNAME, g_indicator_shortname);
 
-   g_prefix = StringFormat("CWRSI_%I64d_%s_%d_%d_%d_",
+   g_prefix = StringFormat("CWRSI_%I64d_%s_%d_%d_%d_%d_",
                            ChartID(),
                            EnumToString(g_calc_timeframe),
                            InpRSILength,
-                           InpDisorderLength,
+                           eff_fdi,
+                           (int)InpFDIMethod,
                            InpInstanceID);
    ObjectsDeleteAll(0, g_prefix);
 
