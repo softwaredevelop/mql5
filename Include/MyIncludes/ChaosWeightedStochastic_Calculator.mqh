@@ -4,8 +4,8 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "2.10" // Enterprise: ALU Power Pruning, Lazy VWMA Volume & Clean EMPTY_VALUE Warmup
-#property description "Mathematical engine for Stochastic Oscillator with Sevcik Fractal Chaos modulation."
+#property version     "3.00" // Multi-Method CFractalEngine v2.10 (Sevcik Canonical/Brownian & Ehlers Box-Counting)
+#property description "Mathematical engine for Stochastic Oscillator utilizing unified CFractalEngine v2.10."
 
 #ifndef CHAOS_WEIGHTED_STOCHASTIC_CALCULATOR_MQH
 #define CHAOS_WEIGHTED_STOCHASTIC_CALCULATOR_MQH
@@ -33,9 +33,11 @@ private:
    int                       m_k_period;
    int                       m_slowing_period;
    int                       m_fdi_period;
+   int                       m_eff_fdi_period;
    double                    m_sensitivity;
    ENUM_CANDLE_SOURCE        m_candle_source;
    ENUM_MA_TYPE              m_d_ma_type;
+   ENUM_FDI_METHOD           m_fdi_method;
    double                    m_base_alpha;
 
    // Embedded Central DSP Engines
@@ -51,6 +53,7 @@ private:
    double                    m_raw_k[];
    double                    m_k[];
    double                    m_double_volume[];
+   double                    m_dimen[]; // Used strictly for Ehlers flat-bar prev_d tracking
 
    bool                      PrepareSourceData(const int rates_total, const int start_index,
          const double &open[], const double &high[],
@@ -64,14 +67,17 @@ public:
 
    bool                      Init(const int k_period, const int slowing_period, const int d_period,
                                   const ENUM_MA_TYPE d_ma, const int fdi_period, const double sensitivity,
-                                  const ENUM_CANDLE_SOURCE candle_source = CANDLE_STANDARD);
+                                  const ENUM_CANDLE_SOURCE candle_source = CANDLE_STANDARD,
+                                  const ENUM_FDI_METHOD fdi_method = FDI_SEVCIK_CANONICAL);
 
    void                      Calculate(const int rates_total, const int prev_calculated,
                                        const double &open[], const double &high[],
                                        const double &low[], const double &close[],
                                        double &out_k[], double &out_d[], const int history_limit = 0);
 
-   int                       GetWarmupBars(void) const { return MathMax(m_k_period + m_slowing_period, m_fdi_period) + 5; }
+   int                       GetEffectiveFDIPeriod(void) const { return m_eff_fdi_period; }
+   ENUM_FDI_METHOD           GetFDIMethod(void)          const { return m_fdi_method; }
+   int                       GetWarmupBars(void)         const { return MathMax(m_k_period + m_slowing_period, m_eff_fdi_period) + 5; }
   };
 
 //+------------------------------------------------------------------+
@@ -81,9 +87,11 @@ CChaosWeightedStochastic_Calculator::CChaosWeightedStochastic_Calculator(void) :
    m_k_period(14),
    m_slowing_period(3),
    m_fdi_period(20),
+   m_eff_fdi_period(20),
    m_sensitivity(1.0),
    m_candle_source(CANDLE_STANDARD),
    m_d_ma_type(SMA),
+   m_fdi_method(FDI_SEVCIK_CANONICAL),
    m_base_alpha(0.5)
   {
    ArraySetAsSeries(m_src_open,      false);
@@ -93,6 +101,7 @@ CChaosWeightedStochastic_Calculator::CChaosWeightedStochastic_Calculator(void) :
    ArraySetAsSeries(m_raw_k,         false);
    ArraySetAsSeries(m_k,             false);
    ArraySetAsSeries(m_double_volume, false);
+   ArraySetAsSeries(m_dimen,         false);
   }
 
 //+------------------------------------------------------------------+
@@ -107,26 +116,31 @@ CChaosWeightedStochastic_Calculator::~CChaosWeightedStochastic_Calculator(void)
    ArrayFree(m_raw_k);
    ArrayFree(m_k);
    ArrayFree(m_double_volume);
+   ArrayFree(m_dimen);
   }
 
 //+------------------------------------------------------------------+
-//| Initialization                                                   |
+//| Initialization (100% Backward Compatible 7 or 8 Arguments)       |
 //+------------------------------------------------------------------+
 bool CChaosWeightedStochastic_Calculator::Init(const int k_period, const int slowing_period, const int d_period,
       const ENUM_MA_TYPE d_ma, const int fdi_period, const double sensitivity,
-      const ENUM_CANDLE_SOURCE candle_source)
+      const ENUM_CANDLE_SOURCE candle_source,
+      const ENUM_FDI_METHOD fdi_method)
   {
    m_k_period       = (k_period < 1) ? 1 : k_period;
    m_slowing_period = (slowing_period < 1) ? 1 : slowing_period;
-   m_fdi_period     = (fdi_period < 5) ? 5 : fdi_period;
    m_sensitivity    = (sensitivity <= 0.0) ? 1.0 : sensitivity;
    m_candle_source  = candle_source;
    m_d_ma_type      = d_ma;
+   m_fdi_method     = fdi_method;
 
    m_base_alpha     = 2.0 / (double)(m_slowing_period + 1);
 
-   if(!m_fractal_engine.Init(m_fdi_period, FDI_CANONICAL_SEVCIK))
+   if(!m_fractal_engine.Init(fdi_period, m_fdi_method))
       return false;
+
+   m_fdi_period     = m_fractal_engine.GetPeriod();
+   m_eff_fdi_period = m_fractal_engine.GetEffectivePeriod();
 
    int valid_d = (d_period < 1) ? 1 : d_period;
    if(!m_signal_engine.Init(valid_d, m_d_ma_type))
@@ -236,6 +250,8 @@ void CChaosWeightedStochastic_Calculator::Calculate(const int rates_total, const
       ArraySetAsSeries(out_d, false);
      }
 
+   bool is_ehlers = (m_fdi_method == FDI_EHLERS_CLASSIC);
+
    if(ArraySize(m_raw_k) != rates_total)
      {
       int old_sz = ArraySize(m_raw_k);
@@ -244,10 +260,18 @@ void CChaosWeightedStochastic_Calculator::Calculate(const int rates_total, const
       ArraySetAsSeries(m_raw_k, false);
       ArraySetAsSeries(m_k,     false);
 
+      if(is_ehlers)
+        {
+         ArrayResize(m_dimen, rates_total, 2048);
+         ArraySetAsSeries(m_dimen, false);
+        }
+
       if(old_sz == 0 || prev_calculated == 0)
         {
          ArrayInitialize(m_raw_k, EMPTY_VALUE);
          ArrayInitialize(m_k,     EMPTY_VALUE);
+         if(is_ehlers)
+            ArrayInitialize(m_dimen, EMPTY_VALUE);
         }
       else
         {
@@ -255,6 +279,8 @@ void CChaosWeightedStochastic_Calculator::Calculate(const int rates_total, const
            {
             m_raw_k[j] = EMPTY_VALUE;
             m_k[j]     = EMPTY_VALUE;
+            if(is_ehlers)
+               m_dimen[j] = EMPTY_VALUE;
            }
         }
      }
@@ -284,6 +310,8 @@ void CChaosWeightedStochastic_Calculator::Calculate(const int rates_total, const
          m_k[i]     = EMPTY_VALUE;
          out_k[i]   = EMPTY_VALUE;
          out_d[i]   = EMPTY_VALUE;
+         if(is_ehlers)
+            m_dimen[i] = EMPTY_VALUE;
         }
      }
 
@@ -304,8 +332,20 @@ void CChaosWeightedStochastic_Calculator::Calculate(const int rates_total, const
          m_raw_k[i] = (i > 0 && m_raw_k[i - 1] != EMPTY_VALUE) ? m_raw_k[i - 1] : 50.0;
         }
 
-      // Evaluate Fractal Chaos on Close series
-      double chaos = m_fractal_engine.CalculateChaosPoint(i, m_fdi_period, m_src_close);
+      // Evaluate Fractal Chaos via Central Fractal Engine v2.10
+      double chaos;
+      if(is_ehlers)
+        {
+         double prev_d = (i > 0 && m_dimen[i - 1] != EMPTY_VALUE) ? m_dimen[i - 1] : 1.0;
+         double dimen  = m_fractal_engine.CalculateFDIPointHL(i, m_eff_fdi_period, m_src_high, m_src_low, prev_d);
+         m_dimen[i]    = dimen;
+         chaos         = MathMax(0.0, MathMin(1.0, dimen - 1.0));
+        }
+      else
+        {
+         chaos = m_fractal_engine.CalculateChaosPoint(i, m_eff_fdi_period, m_src_close);
+        }
+
       double one_minus_chaos = 1.0 - chaos;
 
       // ALU-pruned adaptive slowing alpha
