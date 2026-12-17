@@ -1,0 +1,535 @@
+//+------------------------------------------------------------------+
+//|                                   SyntheticBenchmark_Engine.mqh  |
+//|        Universal Multi-Leg Synthetic Basket & Custom Symbol API  |
+//|                                          Copyright 2026, xxxxxxxx|
+//+------------------------------------------------------------------+
+#property copyright   "Copyright 2026, xxxxxxxx"
+#property version     "1.00" // Institutional Basket Engine: Two-Pointer M1 Backfill & Live Tick Feed
+#property description "Reusable engine for creating, backfilling, and live-streaming Custom Symbol benchmarks."
+
+#ifndef SYNTHETIC_BENCHMARK_ENGINE_MQH
+#define SYNTHETIC_BENCHMARK_ENGINE_MQH
+
+//--- Single Component Leg Definition
+struct SSyntheticLeg
+  {
+   string            symbol;
+   double            weight;
+   bool              use_ask_for_bid; // True: Basket Bid uses leg Ask (negative weight); False: uses leg Bid
+   double            point;
+   int               digits;
+  };
+
+//--- Wrapper Struct Avoiding MQL5 Jagged Arrays
+struct SLegRates
+  {
+   MqlRates          bars[];
+   int               count;
+  };
+
+//+==================================================================+
+//|             CLASS: CSyntheticBenchmarkEngine                     |
+//+==================================================================+
+class CSyntheticBenchmarkEngine
+  {
+private:
+   string            m_symbol;
+   string            m_clean_path;
+   string            m_description;
+   string            m_formula_str;
+   double            m_base_multiplier;
+   int               m_digits;
+   double            m_point;
+
+   SSyntheticLeg     m_legs[];
+   int               m_leg_count;
+
+   // Live Tick State Tracking
+   double            m_last_syn_bid;
+   double            m_last_syn_ask;
+   long              m_last_time_msc;
+
+   string            StripCustomPrefix(const string path) const;
+   bool              WaitForComponentHistory(const string symbol, const datetime start_time, const datetime end_time, const uint timeout_ms = 8000) const;
+
+public:
+                     CSyntheticBenchmarkEngine(void);
+                    ~CSyntheticBenchmarkEngine(void);
+
+   bool              Init(const string symbol_name,
+                          const string group_path = "Benchmarks",
+                          const string description = "Synthetic Benchmark",
+                          const double base_multiplier = 1.0,
+                          const int digits = 5,
+                          const string formula_text = "");
+
+   void              ClearLegs(void);
+   bool              AddLeg(const string symbol, const double weight, const bool use_ask_for_bid);
+
+   bool              EnsureCustomSymbol(void);
+   bool              SyncAndBuildHistory(const datetime start_time, const datetime end_time, const bool overwrite_all = false);
+   bool              PushLiveTick(const bool force_push = false);
+
+   string            GetSymbolName(void) const { return m_symbol; }
+   int               GetLegCount(void)   const { return m_leg_count; }
+  };
+
+//+------------------------------------------------------------------+
+//| Constructor                                                      |
+//+------------------------------------------------------------------+
+CSyntheticBenchmarkEngine::CSyntheticBenchmarkEngine(void) :
+   m_symbol("USD_EW5"),
+   m_clean_path("Benchmarks"),
+   m_description("Synthetic Benchmark"),
+   m_formula_str(""),
+   m_base_multiplier(1.0),
+   m_digits(5),
+   m_point(0.00001),
+   m_leg_count(0),
+   m_last_syn_bid(0.0),
+   m_last_syn_ask(0.0),
+   m_last_time_msc(0)
+  {
+   ArrayFree(m_legs);
+  }
+
+//+------------------------------------------------------------------+
+//| Destructor                                                       |
+//+------------------------------------------------------------------+
+CSyntheticBenchmarkEngine::~CSyntheticBenchmarkEngine(void)
+  {
+   ArrayFree(m_legs);
+  }
+
+//+------------------------------------------------------------------+
+//| Helper: Normalize Custom Group Path (Avoid Custom\Custom\)       |
+//+------------------------------------------------------------------+
+string CSyntheticBenchmarkEngine::StripCustomPrefix(const string path) const
+  {
+   string res = path;
+   StringTrimLeft(res);
+   StringTrimRight(res);
+
+   if(StringFind(res, "Custom\\") == 0)
+      res = StringSubstr(res, 7);
+   else
+      if(StringFind(res, "Custom/") == 0)
+         res = StringSubstr(res, 7);
+
+   return res;
+  }
+
+//+------------------------------------------------------------------+
+//| Initialize Basket Specification                                  |
+//+------------------------------------------------------------------+
+bool CSyntheticBenchmarkEngine::Init(const string symbol_name,
+                                     const string group_path,
+                                     const string description,
+                                     const double base_multiplier,
+                                     const int digits,
+                                     const string formula_text)
+  {
+   if(symbol_name == "" || base_multiplier <= 0.0 || digits < 0 || digits > 8)
+      return false;
+
+   m_symbol          = symbol_name;
+   m_clean_path      = StripCustomPrefix(group_path);
+   m_description     = description;
+   m_base_multiplier = base_multiplier;
+   m_digits          = digits;
+   m_point           = MathPow(10.0, -(double)m_digits);
+   m_formula_str     = formula_text;
+
+   m_last_syn_bid    = 0.0;
+   m_last_syn_ask    = 0.0;
+   m_last_time_msc   = 0;
+
+   ClearLegs();
+   return true;
+  }
+
+//+------------------------------------------------------------------+
+//| Clear Component Legs                                             |
+//+------------------------------------------------------------------+
+void CSyntheticBenchmarkEngine::ClearLegs(void)
+  {
+   ArrayFree(m_legs);
+   m_leg_count = 0;
+  }
+
+//+------------------------------------------------------------------+
+//| Add Component Leg & Ensure Market Watch Subscription             |
+//+------------------------------------------------------------------+
+bool CSyntheticBenchmarkEngine::AddLeg(const string symbol, const double weight, const bool use_ask_for_bid)
+  {
+   if(symbol == "" || weight == 0.0)
+      return false;
+
+   if(!SymbolSelect(symbol, true))
+     {
+      PrintFormat("SyntheticEngine Error: Failed to select component symbol '%s' in Market Watch.", symbol);
+      return false;
+     }
+
+   double pt = SymbolInfoDouble(symbol, SYMBOL_POINT);
+   int    dg = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+   if(pt <= 0.0)
+      pt = MathPow(10.0, -(double)dg);
+
+   m_leg_count++;
+   ArrayResize(m_legs, m_leg_count);
+
+   m_legs[m_leg_count - 1].symbol          = symbol;
+   m_legs[m_leg_count - 1].weight          = weight;
+   m_legs[m_leg_count - 1].use_ask_for_bid = use_ask_for_bid;
+   m_legs[m_leg_count - 1].point           = pt;
+   m_legs[m_leg_count - 1].digits          = dg;
+
+   return true;
+  }
+
+//+------------------------------------------------------------------+
+//| Create / Configure Non-Tradable Analysis Custom Symbol           |
+//+------------------------------------------------------------------+
+bool CSyntheticBenchmarkEngine::EnsureCustomSymbol(void)
+  {
+   if(m_leg_count < 1)
+     {
+      Print("SyntheticEngine Error: At least 1 component leg is required before creating custom symbol.");
+      return false;
+     }
+
+   bool exists = (bool)SymbolInfoInteger(m_symbol, SYMBOL_EXIST);
+   if(exists)
+     {
+      bool is_custom = (bool)SymbolInfoInteger(m_symbol, SYMBOL_CUSTOM);
+      if(!is_custom)
+        {
+         PrintFormat("SyntheticEngine Critical Error: Symbol '%s' exists as a native broker symbol!", m_symbol);
+         return false;
+        }
+     }
+   else
+     {
+      // Inherit valid broker FX Quote/Trade sessions from the 1st leg
+      ResetLastError();
+      if(!CustomSymbolCreate(m_symbol, m_clean_path, m_legs[0].symbol))
+        {
+         PrintFormat("SyntheticEngine Error: CustomSymbolCreate('%s', '%s') failed. Err=%d",
+                     m_symbol, m_clean_path, GetLastError());
+         return false;
+        }
+     }
+
+// Ensure symbol is visible in Market Watch before configuring/streaming
+   if(!SymbolSelect(m_symbol, true))
+     {
+      PrintFormat("SyntheticEngine Error: Failed to select custom symbol '%s'. Err=%d", m_symbol, GetLastError());
+      return false;
+     }
+
+// Configure Analysis-Only Custom Symbol Properties
+   CustomSymbolSetInteger(m_symbol, SYMBOL_DIGITS,             m_digits);
+   CustomSymbolSetInteger(m_symbol, SYMBOL_SPREAD,             0);
+   CustomSymbolSetInteger(m_symbol, SYMBOL_SPREAD_FLOAT,       true);
+   CustomSymbolSetInteger(m_symbol, SYMBOL_TRADE_CALC_MODE,    SYMBOL_CALC_MODE_FOREX);
+   CustomSymbolSetInteger(m_symbol, SYMBOL_TRADE_MODE,         SYMBOL_TRADE_MODE_DISABLED);
+   CustomSymbolSetInteger(m_symbol, SYMBOL_CHART_MODE,         SYMBOL_CHART_MODE_BID);
+   CustomSymbolSetInteger(m_symbol, SYMBOL_TRADE_STOPS_LEVEL,  0);
+   CustomSymbolSetInteger(m_symbol, SYMBOL_TRADE_FREEZE_LEVEL, 0);
+
+   CustomSymbolSetDouble(m_symbol,  SYMBOL_POINT,               m_point);
+   CustomSymbolSetDouble(m_symbol,  SYMBOL_TRADE_TICK_SIZE,     m_point);
+   CustomSymbolSetDouble(m_symbol,  SYMBOL_TRADE_TICK_VALUE,    1.0);
+   CustomSymbolSetDouble(m_symbol,  SYMBOL_TRADE_CONTRACT_SIZE, 100000.0);
+   CustomSymbolSetDouble(m_symbol,  SYMBOL_VOLUME_MIN,          0.01);
+   CustomSymbolSetDouble(m_symbol,  SYMBOL_VOLUME_STEP,         0.01);
+   CustomSymbolSetDouble(m_symbol,  SYMBOL_VOLUME_MAX,          100.0);
+
+   CustomSymbolSetString(m_symbol,  SYMBOL_DESCRIPTION,     m_description);
+   CustomSymbolSetString(m_symbol,  SYMBOL_CURRENCY_BASE,   "USD");
+   CustomSymbolSetString(m_symbol,  SYMBOL_CURRENCY_PROFIT, "USD");
+   CustomSymbolSetString(m_symbol,  SYMBOL_CURRENCY_MARGIN, "USD");
+   if(m_formula_str != "")
+      CustomSymbolSetString(m_symbol, SYMBOL_FORMULA, m_formula_str);
+
+   return true;
+  }
+
+//+------------------------------------------------------------------+
+//| Helper: Wait for Terminal to Sync M1 History for a Leg           |
+//+------------------------------------------------------------------+
+bool CSyntheticBenchmarkEngine::WaitForComponentHistory(const string symbol, const datetime start_time,
+      const datetime end_time, const uint timeout_ms) const
+  {
+   uint t0 = GetTickCount();
+   MqlRates probe[];
+   ArraySetAsSeries(probe, false);
+
+   while(GetTickCount() - t0 < timeout_ms)
+     {
+      int copied = CopyRates(symbol, PERIOD_M1, start_time, end_time, probe);
+      if(copied > 0)
+         return true;
+
+      if(IsStopped())
+         return false;
+
+      Sleep(100);
+     }
+   return false;
+  }
+
+//+------------------------------------------------------------------+
+//| Build / Update Synchronized M1 Historical Bars                   |
+//+------------------------------------------------------------------+
+bool CSyntheticBenchmarkEngine::SyncAndBuildHistory(const datetime start_time, const datetime end_time, const bool overwrite_all)
+  {
+   if(m_leg_count < 1 || end_time <= start_time)
+      return false;
+
+   if(overwrite_all)
+     {
+      ResetLastError();
+      int del = CustomRatesDelete(m_symbol, 0, end_time + 86400);
+      if(del < 0)
+         PrintFormat("SyntheticEngine Warning: CustomRatesDelete returned %d (Err=%d).", del, GetLastError());
+     }
+
+// 1. Copy M1 History for All Legs
+   SLegRates leg_data[];
+   ArrayResize(leg_data, m_leg_count);
+
+   datetime common_start = 0;
+   int      ref_leg_idx  = 0;
+   int      max_bars     = 0;
+
+   for(int k = 0; k < m_leg_count; k++)
+     {
+      WaitForComponentHistory(m_legs[k].symbol, start_time, end_time, 8000);
+
+      ArraySetAsSeries(leg_data[k].bars, false);
+      int copied = CopyRates(m_legs[k].symbol, PERIOD_M1, start_time, end_time, leg_data[k].bars);
+      if(copied <= 0)
+        {
+         PrintFormat("SyntheticEngine Error: Failed to copy M1 history for '%s' (copied=%d, Err=%d).",
+                     m_legs[k].symbol, copied, GetLastError());
+         return false;
+        }
+      ArraySetAsSeries(leg_data[k].bars, false);
+      leg_data[k].count = copied;
+
+      datetime first_t = leg_data[k].bars[0].time;
+      if(first_t > common_start)
+         common_start = first_t;
+
+      if(copied > max_bars)
+        {
+         max_bars    = copied;
+         ref_leg_idx = k;
+        }
+     }
+
+   if(max_bars < 1)
+      return false;
+
+// 2. Locate Common Start on Reference Time Grid
+   int ref_start_pos = 0;
+   while(ref_start_pos < leg_data[ref_leg_idx].count && leg_data[ref_leg_idx].bars[ref_start_pos].time < common_start)
+      ref_start_pos++;
+
+   int out_capacity = leg_data[ref_leg_idx].count - ref_start_pos;
+   if(out_capacity <= 0)
+      return false;
+
+   MqlRates syn_rates[];
+   ArrayResize(syn_rates, out_capacity);
+   ArraySetAsSeries(syn_rates, false);
+
+// 3. Two-Pointer Chronological Alignment & Synthetic M1 Construction
+   int ptr[];
+   ArrayResize(ptr, m_leg_count);
+   ArrayInitialize(ptr, 0);
+
+   int out_count = 0;
+
+   for(int i = ref_start_pos; i < leg_data[ref_leg_idx].count; i++)
+     {
+      datetime t = leg_data[ref_leg_idx].bars[i].time;
+
+      double prod_bid_open  = m_base_multiplier;
+      double prod_bid_close = m_base_multiplier;
+      double prod_ask_close = m_base_multiplier;
+      long   sum_tick_vol   = 0;
+      bool   valid_bar      = true;
+
+      for(int k = 0; k < m_leg_count; k++)
+        {
+         int cnt = leg_data[k].count;
+         int p   = ptr[k];
+
+         while(p + 1 < cnt && leg_data[k].bars[p + 1].time <= t)
+            p++;
+         ptr[k] = p;
+
+         MqlRates r = leg_data[k].bars[p];
+         double ask_offset = (r.spread > 0) ? ((double)r.spread * m_legs[k].point) : 0.0;
+
+         double leg_bid_o, leg_bid_c, leg_ask_c;
+         if(m_legs[k].use_ask_for_bid)
+           {
+            leg_bid_o = r.open  + ask_offset;
+            leg_bid_c = r.close + ask_offset;
+            leg_ask_c = r.close;
+           }
+         else
+           {
+            leg_bid_o = r.open;
+            leg_bid_c = r.close;
+            leg_ask_c = r.close + ask_offset;
+           }
+
+         if(leg_bid_o <= 1.0e-12 || leg_bid_c <= 1.0e-12 || leg_ask_c <= 1.0e-12)
+           {
+            valid_bar = false;
+            break;
+           }
+
+         double w = m_legs[k].weight;
+         prod_bid_open  *= MathPow(leg_bid_o, w);
+         prod_bid_close *= MathPow(leg_bid_c, w);
+         prod_ask_close *= MathPow(leg_ask_c, w);
+         sum_tick_vol   += r.tick_volume;
+        }
+
+      if(!valid_bar)
+         continue;
+
+      double syn_o = NormalizeDouble(prod_bid_open,  m_digits);
+      double syn_c = NormalizeDouble(prod_bid_close, m_digits);
+      double syn_h = (syn_o > syn_c) ? syn_o : syn_c;
+      double syn_l = (syn_o < syn_c) ? syn_o : syn_c;
+
+      int syn_spread = (int)MathMax(0, MathRound((prod_ask_close - prod_bid_close) / m_point));
+      long avg_vol   = MathMax(1, sum_tick_vol / m_leg_count);
+
+      syn_rates[out_count].time        = t;
+      syn_rates[out_count].open        = syn_o;
+      syn_rates[out_count].high        = syn_h;
+      syn_rates[out_count].low         = syn_l;
+      syn_rates[out_count].close       = syn_c;
+      syn_rates[out_count].tick_volume = avg_vol;
+      syn_rates[out_count].spread      = syn_spread;
+      syn_rates[out_count].real_volume = 0;
+      out_count++;
+     }
+
+   if(out_count <= 0)
+      return false;
+
+   if(out_count != out_capacity)
+      ArrayResize(syn_rates, out_count);
+
+// 4. Chunked Push via CustomRatesUpdate (50,000 bars per batch)
+   const int batch_size = 50000;
+   int total_updated = 0;
+
+   for(int offset = 0; offset < out_count; offset += batch_size)
+     {
+      int chunk_len = MathMin(batch_size, out_count - offset);
+      MqlRates batch[];
+      ArrayResize(batch, chunk_len);
+      ArraySetAsSeries(batch, false);
+
+      ArrayCopy(batch, syn_rates, 0, offset, chunk_len);
+
+      ResetLastError();
+      int res = CustomRatesUpdate(m_symbol, batch, chunk_len);
+      if(res < 0)
+        {
+         PrintFormat("SyntheticEngine Error: CustomRatesUpdate failed at offset %d (Err=%d).", offset, GetLastError());
+         return false;
+        }
+      total_updated += res;
+     }
+
+   PrintFormat("SyntheticEngine [%s]: Synchronized %d M1 bars (%s -> %s).",
+               m_symbol,
+               total_updated,
+               TimeToString(syn_rates[0].time, TIME_DATE | TIME_MINUTES),
+               TimeToString(syn_rates[out_count - 1].time, TIME_DATE | TIME_MINUTES));
+
+   return true;
+  }
+
+//+------------------------------------------------------------------+
+//| Push Real-Time Synthetic Bid/Ask Tick (Used by Live Service)     |
+//+------------------------------------------------------------------+
+bool CSyntheticBenchmarkEngine::PushLiveTick(const bool force_push)
+  {
+   if(m_leg_count < 1)
+      return false;
+
+   double prod_bid = m_base_multiplier;
+   double prod_ask = m_base_multiplier;
+   datetime latest_time = 0;
+   long     latest_msc  = 0;
+
+   for(int k = 0; k < m_leg_count; k++)
+     {
+      MqlTick leg_tick;
+      if(!SymbolInfoTick(m_legs[k].symbol, leg_tick))
+         return false;
+
+      if(leg_tick.bid <= 1.0e-12 || leg_tick.ask <= 1.0e-12)
+         return false;
+
+      double leg_bid_side = m_legs[k].use_ask_for_bid ? leg_tick.ask : leg_tick.bid;
+      double leg_ask_side = m_legs[k].use_ask_for_bid ? leg_tick.bid : leg_tick.ask;
+
+      double w = m_legs[k].weight;
+      prod_bid *= MathPow(leg_bid_side, w);
+      prod_ask *= MathPow(leg_ask_side, w);
+
+      if(leg_tick.time > latest_time)
+         latest_time = leg_tick.time;
+      if(leg_tick.time_msc > latest_msc)
+         latest_msc = leg_tick.time_msc;
+     }
+
+   double syn_bid = NormalizeDouble(prod_bid, m_digits);
+   double syn_ask = NormalizeDouble(prod_ask, m_digits);
+   if(syn_ask < syn_bid)
+      syn_ask = syn_bid;
+
+   if(!force_push &&
+      MathAbs(syn_bid - m_last_syn_bid) < (m_point * 0.5) &&
+      MathAbs(syn_ask - m_last_syn_ask) < (m_point * 0.5))
+      return true; // No price change; skip redundant tick emission
+
+   if(latest_msc <= m_last_time_msc)
+      latest_msc = m_last_time_msc + 1;
+
+   MqlTick out_tick[1];
+   out_tick[0].time        = latest_time;
+   out_tick[0].time_msc    = latest_msc;
+   out_tick[0].bid         = syn_bid;
+   out_tick[0].ask         = syn_ask;
+   out_tick[0].last        = 0.0;
+   out_tick[0].volume      = 0;
+   out_tick[0].volume_real = 0.0;
+   out_tick[0].flags       = TICK_FLAG_BID | TICK_FLAG_ASK;
+
+   ResetLastError();
+   if(CustomTicksAdd(m_symbol, out_tick, 1) <= 0)
+      return false;
+
+   m_last_syn_bid  = syn_bid;
+   m_last_syn_ask  = syn_ask;
+   m_last_time_msc = latest_msc;
+
+   return true;
+  }
+
+#endif // SYNTHETIC_BENCHMARK_ENGINE_MQH
+//+------------------------------------------------------------------+
