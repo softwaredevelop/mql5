@@ -4,7 +4,7 @@
 //+------------------------------------------------------------------+
 #property service
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "1.00" // Enterprise Zero-Recompile Selective Multi-Benchmark Live Feed Service
+#property version     "1.01" // Pointer-Safe Slot Management & Single-Pass Recipe Loading
 #property description "Dynamically loads enabled recipes from MQL5\\Files\\SyntheticBenchmarks\\ and streams live ticks."
 
 #include <MyIncludes\SyntheticBenchmark_Engine.mqh>
@@ -18,16 +18,33 @@ input int    InpStartupGapDays    = 14;   // Startup M1 Catch-Up Window if Empty
 input int    InpPollIntervalMs    = 100;  // Tick Poll Interval (ms, recommended 100-250)
 input int    InpReloadIntervalSec = 60;   // Auto-Scan Recipe Folder Interval (sec, 0 = Startup Only)
 
-//--- Struct Wrapping Engine Instance
+//--- Pointer-Safe Slot Wrapping Engine Instance
 struct SBenchmarkSlot
   {
-   CSyntheticBenchmarkEngine engine;
-   string                    recipe_file;
-   long                      file_mod_time;
+   CSyntheticBenchmarkEngine *engine;
+   string                     recipe_file;
+   long                       file_mod_time;
   };
 
 SBenchmarkSlot g_slots[];
 int            g_slot_count = 0;
+
+//+------------------------------------------------------------------+
+//| Helper: Safely Free All Allocated Engine Slots                   |
+//+------------------------------------------------------------------+
+void ClearSlots(void)
+  {
+   for(int i = 0; i < g_slot_count; i++)
+     {
+      if(CheckPointer(g_slots[i].engine) != POINTER_INVALID && g_slots[i].engine != NULL)
+        {
+         delete g_slots[i].engine;
+         g_slots[i].engine = NULL;
+        }
+     }
+   ArrayFree(g_slots);
+   g_slot_count = 0;
+  }
 
 //+------------------------------------------------------------------+
 //| Helper: Check Whitelist Filter                                   |
@@ -50,14 +67,12 @@ bool IsSymbolAllowedByFilter(const string symbol_name, const string &whitelist[]
 //+------------------------------------------------------------------+
 void LoadAndSyncAllRecipes(const string &whitelist[], const int wl_count)
   {
+   ClearSlots();
+
    string found_file = "";
    long search_h = FileFindFirst(SYNTH_RECIPE_DIR + "\\*.cfg", found_file);
    if(search_h == INVALID_HANDLE)
-     {
-      g_slot_count = 0;
-      ArrayFree(g_slots);
       return;
-     }
 
    string files[];
    int    file_cnt = 0;
@@ -70,66 +85,67 @@ void LoadAndSyncAllRecipes(const string &whitelist[], const int wl_count)
    while(FileFindNext(search_h, found_file));
    FileFindClose(search_h);
 
-   g_slot_count = 0;
-   ArrayFree(g_slots);
-
    datetime end_time = TimeCurrent();
    if(end_time <= 0)
       end_time = TimeTradeServer();
 
    for(int i = 0; i < file_cnt; i++)
      {
-      CSyntheticBenchmarkEngine probe;
-      if(!probe.LoadRecipe(files[i]))
+      CSyntheticBenchmarkEngine *eng = new CSyntheticBenchmarkEngine();
+      if(CheckPointer(eng) == POINTER_INVALID || eng == NULL)
+         continue;
+
+      if(!eng.LoadRecipe(files[i]))
         {
          PrintFormat("Benchmarks_LiveService Warning: Skipping invalid or missing-leg recipe '%s'.", files[i]);
+         delete eng;
          continue;
         }
 
-      string sym = probe.GetSymbolName();
-      if(!probe.IsLiveEnabled())
+      string sym = eng.GetSymbolName();
+      if(!eng.IsLiveEnabled())
         {
          PrintFormat("Benchmarks_LiveService Info: Recipe '%s' is disabled (Enabled=false).", sym);
+         delete eng;
          continue;
         }
 
       if(!IsSymbolAllowedByFilter(sym, whitelist, wl_count))
         {
          PrintFormat("Benchmarks_LiveService Info: Recipe '%s' skipped by InpActiveSymbols filter.", sym);
+         delete eng;
          continue;
         }
 
-      if(!probe.ValidateAllLegsExist())
+      if(!eng.ValidateAllLegsExist())
         {
          PrintFormat("Benchmarks_LiveService Warning: Missing broker symbols for '%s'. Skipping.", sym);
+         delete eng;
          continue;
         }
+
+      if(!eng.EnsureCustomSymbol())
+        {
+         delete eng;
+         continue;
+        }
+
+      // Catch up any M1 gap since last stored bar
+      datetime last_bar  = (datetime)SeriesInfoInteger(sym, PERIOD_M1, SERIES_LASTBAR_DATE);
+      datetime gap_start = (last_bar > 0) ? (last_bar - 3600) : (end_time - (datetime)InpStartupGapDays * 86400);
+      if(end_time > gap_start)
+         eng.SyncAndBuildHistory(gap_start, end_time, false, false, 0, 100.0);
+
+      eng.PushLiveTick(true);
 
       g_slot_count++;
       ArrayResize(g_slots, g_slot_count);
       int idx = g_slot_count - 1;
 
-      if(!g_slots[idx].engine.LoadRecipe(files[i]))
-        {
-         g_slot_count--;
-         continue;
-        }
+      g_slots[idx].engine        = eng;
       g_slots[idx].recipe_file   = files[i];
       g_slots[idx].file_mod_time = (long)FileGetInteger(SYNTH_RECIPE_DIR + "\\" + files[i], FILE_MODIFY_DATE);
 
-      if(!g_slots[idx].engine.EnsureCustomSymbol())
-        {
-         g_slot_count--;
-         continue;
-        }
-
-      // Catch up any M1 gap since last stored bar
-      datetime last_bar = (datetime)SeriesInfoInteger(sym, PERIOD_M1, SERIES_LASTBAR_DATE);
-      datetime gap_start = (last_bar > 0) ? (last_bar - 3600) : (end_time - (datetime)InpStartupGapDays * 86400);
-      if(end_time > gap_start)
-         g_slots[idx].engine.SyncAndBuildHistory(gap_start, end_time, false, false, 0, 100.0);
-
-      g_slots[idx].engine.PushLiveTick(true);
       PrintFormat("Benchmarks_LiveService: Activated live stream for '%s'.", sym);
      }
   }
@@ -166,7 +182,6 @@ bool HaveRecipesChanged(void)
 
       if(!found_in_slots)
         {
-         // Check if newly added file is enabled
          CSyntheticBenchmarkEngine check;
          if(check.LoadRecipe(found_file) && check.IsLiveEnabled())
             changed = true;
@@ -209,7 +224,7 @@ void OnStart()
 
    LoadAndSyncAllRecipes(whitelist, wl_count);
 
-   int poll_ms   = MathMax(25, MathMin(5000, InpPollIntervalMs));
+   int   poll_ms      = MathMax(25, MathMin(5000, InpPollIntervalMs));
    ulong last_scan_ms = GetTickCount64();
    ulong reload_ms    = (InpReloadIntervalSec > 0) ? ((ulong)InpReloadIntervalSec * 1000) : 0;
 
@@ -218,7 +233,10 @@ void OnStart()
    while(!IsStopped())
      {
       for(int i = 0; i < g_slot_count; i++)
-         g_slots[i].engine.PushLiveTick(false);
+        {
+         if(CheckPointer(g_slots[i].engine) != POINTER_INVALID && g_slots[i].engine != NULL)
+            g_slots[i].engine.PushLiveTick(false);
+        }
 
       if(reload_ms > 0)
         {
@@ -237,6 +255,7 @@ void OnStart()
       Sleep(poll_ms);
      }
 
+   ClearSlots();
    Print("Benchmarks_LiveService stopped cleanly.");
   }
 //+------------------------------------------------------------------+
