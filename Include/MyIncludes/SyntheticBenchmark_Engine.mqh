@@ -4,7 +4,7 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "2.02" // Consistent ManualMultiplier Handling for Arithmetic Mode (No Hidden 1.0->100 Override)
+#property version     "2.03" // Unified Diagnostic Logging for Both Anchor-Calibrated & Manual Modes
 #property description "Reusable engine for creating, backfilling, and live-streaming Custom Symbol benchmarks."
 
 #ifndef SYNTHETIC_BENCHMARK_ENGINE_MQH
@@ -575,9 +575,17 @@ bool CSyntheticBenchmarkEngine::SyncAndBuildHistory(const datetime start_time,
       m_formula_str = BuildDynamicFormulaText();
       CustomSymbolSetString(m_symbol, SYMBOL_FORMULA, m_formula_str);
 
-      PrintFormat("SyntheticEngine [%s]: Calibrated Base=%.4f at Anchor %s (Multiplier=%.8f).",
-                  m_symbol, eff_target, TimeToString(t_anchor, TIME_DATE | TIME_MINUTES), m_base_multiplier);
+      PrintFormat("SyntheticEngine [%s]: Calibrated Base=%.4f at Anchor %s (Mode=%s, Multiplier=%.8f).",
+                  m_symbol, eff_target, TimeToString(t_anchor, TIME_DATE | TIME_MINUTES),
+                  EnumToString(m_calc_mode), m_base_multiplier);
      }
+   else
+      if(overwrite_all)
+        {
+         PrintFormat("SyntheticEngine [%s]: Using Manual Multiplier=%.8f (Mode=%s, CommonStart=%s).",
+                     m_symbol, m_base_multiplier, EnumToString(m_calc_mode),
+                     TimeToString(leg_data[ref_leg_idx].bars[ref_start_pos].time, TIME_DATE | TIME_MINUTES));
+        }
 
 // 3. Two-Pointer Chronological Alignment & Synthetic M1 Construction
    MqlRates syn_rates[];
