@@ -1,25 +1,23 @@
-# FX Alpha Pro (v2.00)
+# FX Alpha Pro (v3.00)
 
-## Institutional FX-Specific Rolling Alpha Oscillator Against Equal-Weighted G8 USD Index
+## Institutional FX-Specific Rolling Alpha Oscillator Against Custom/Synthetic USD Benchmarks or Equal-Weighted G8 Index
 
-**Enterprise Ultra Edition — Pure 24/5 FX Benchmark & Zero-Drift Chan O(1) Engine for MetaTrader 5*
+**Enterprise Apex Edition — Dual Benchmark Source, Triple Output Scales & Zero-Drift Chan O(1) Engine for MetaTrader 5*
 
 ---
 
-## 1. Executive Summary & Clean-Slate Architecture
+## 1. Executive Summary & Architecture Overview
 
-**FX Alpha Pro (v2.00)** is the specialized Forex-class active excess-return ($\alpha$) oscillator of the Professional MQL5 Suite. Engineered exclusively around the homogeneous 24/5 **Equal-Weighted 7-Pair G8 USD Index** (`CUSDIndexCalculator`), it avoids cross-asset session-gap distortions and isolates idiosyncratic currency strength or weakness beyond what is explained by rolling USD Beta ($\beta$).
+**FX Alpha Pro (v3.00)** is the specialized Forex-class active excess-return ($\alpha$) oscillator of the Professional MQL5 Suite. Built on **`FX_Alpha_Calculator.mqh (v3.00)`**, it isolates idiosyncratic currency outperformance beyond rolling benchmark Beta ($\beta$) against either **any user-specified Custom/Synthetic benchmark symbol** (such as `USD_EW5`, `USD_EW7`, `USD_BBDXY`, `DXY`, or `USDOLLAR`) or the built-in 24/5 **Equal-Weighted 7-Pair G8 USD Index** (`CUSDIndexCalculator`).
 
-Where **FX Beta Pro** measures *how sensitive* an FX pair is to broad US Dollar fluctuations, **FX Alpha Pro** answers whether the symbol or its non-USD currency leg is genuinely outperforming or underperforming its USD-driven expectation.
-
-Engineered around a **Zero-Drift Chan $O(1)$ Composition Architecture (`FX_Alpha_Calculator.mqh` v2.00)**, it handles 1–2 minute Friday close discrepancies seamlessly via Two-Pointer timestamp alignment and updates $\beta$, $\alpha$, and residual noise $\sigma_\varepsilon$ in strict $O(1)$ time on live ticks:
+Where **FX Beta Pro** measures *how sensitive* an FX pair is to broad US Dollar fluctuations, **FX Alpha Pro** quantifies whether the symbol or its non-USD currency leg is genuinely outperforming or underperforming its benchmark expectation.
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────┐
-│                   FX ALPHA PRO ARCHITECTURAL OVERVIEW                  │
+│                FX ALPHA PRO (v3.00) ARCHITECTURAL OVERVIEW             │
 ├────────────────────────────────────────────────────────────────────────┤
-│ 1. Pure EW-USD Benchmark      • Embeds CUSDIndexCalculator (7-pair     │
-│                                 24/5 G8 USD basket, zero session gaps) │
+│ 1. Dual Benchmark Source      • FX_BENCH_CUSTOM_SYMBOL (e.g. USD_EW5)  │
+│    (ENUM_FX_BENCH_SOURCE)     • FX_BENCH_EW7_INTERNAL (7-Pair G8 Basket)│
 ├────────────────────────────────────────────────────────────────────────┤
 │ 2. Dual Directional Modes     • ALPHA_DIR_CHART: +Alpha = Long Edge    │
 │                               • ALPHA_DIR_VS_USD: +Alpha = Non-USD Win │
@@ -31,7 +29,7 @@ Engineered around a **Zero-Drift Chan $O(1)$ Composition Architecture (`FX_Alpha
 │ 4. Zero-Drift Chan O(1) Math  • Exact 2-pass centered closed-bar math  │
 │                               • Chan (N-1)+1 identity for α, β, and RSS│
 ├────────────────────────────────────────────────────────────────────────┤
-│ 5. 2026 MTF Fast-Path Protocol• Multi-symbol CDataSync daemon + 2-ptr  │
+│ 5. 2026 MTF Fast-Path Protocol• Unified EnsureDataReady() + 2-pointer  │
 │                                 sweep + ArrayBsearch live snapping     │
 └────────────────────────────────────────────────────────────────────────┘
 ```
@@ -41,31 +39,31 @@ Engineered around a **Zero-Drift Chan $O(1)$ Composition Architecture (`FX_Alpha
 ## 2. Mathematical Foundations: OLS Alpha, Residual Noise & Chan O(1)
 
 ```text
-   EW G8 USD INDEX (7-Pair Basket)            TARGET FX SYMBOL (_Symbol)
-                  │                                      │
-                  ▼                                      ▼
-      X[t] = ln(B[t] / B[t-1])                Y[t] = ln(P[t] / P[t-1])
-                  │                                      │
-                  └──────────────────┬───────────────────┘
-                                     ▼
-        β[t] = Sxy / Sxx,   α_bar[t] = (mean_Y - β[t] * mean_X) * out_sign
-                                     │
-         ┌───────────────────────────┼───────────────────────────┐
-         ▼                           ▼                           ▼
-  ALPHA_SCALE_CUM_PCT       ALPHA_SCALE_BPS_BAR        ALPHA_SCALE_TSTAT_IR
-  N * α_bar * 100.0         α_bar * 10000.0           (α_bar * sqrt(N)) / σε
+   BENCHMARK SERIES (Custom Symbol or EW7 USD)     TARGET FX SYMBOL (_Symbol)
+                        │                                      │
+                        ▼                                      ▼
+            X[t] = ln(B[t] / B[t-1])                Y[t] = ln(P[t] / P[t-1])
+                        │                                      │
+                        └──────────────────┬───────────────────┘
+                                           ▼
+              β[t] = Sxy / Sxx,   α_bar[t] = (mean_Y - β[t] * mean_X) * out_sign
+                                           │
+               ┌───────────────────────────┼───────────────────────────┐
+               ▼                           ▼                           ▼
+        ALPHA_SCALE_CUM_PCT       ALPHA_SCALE_BPS_BAR        ALPHA_SCALE_TSTAT_IR
+        N * α_bar * 100.0         α_bar * 10000.0           (α_bar * sqrt(N)) / σε
 ```
 
 ### 2.1. Log-Returns & Rolling Regression Alpha
 
-Over a rolling window of $N = \text{InpAlphaPeriod}$ (enforced $N \ge 4$ so residual degrees of freedom $N - 2 \ge 2$), let $X_t = \ln(B_t / B_{t-1})$ be the Equal-Weighted USD Index log-return and $Y_t = \ln(P_t / P_{t-1})$ be the raw chart log-return. From the centered sample moments ($\bar{X}_t, \bar{Y}_t, S_{xx}, S_{xy}, S_{yy}$):
+Over a rolling window of $N = \text{InpAlphaPeriod}$ (enforced $N \ge 4$ so residual degrees of freedom $N - 2 \ge 2$), let $X_t = \ln(B_t / B_{t-1})$ be the benchmark log-return and $Y_t = \ln(P_t / P_{t-1})$ be the raw chart log-return. From the centered sample moments ($\bar{X}_t, \bar{Y}_t, S_{xx}, S_{xy}, S_{yy}$):
 
 $$\beta_t = \frac{S_{xy}}{S_{xx}}, \qquad \alpha_{\text{bar}, t} = \left(\bar{Y}_t - \beta_t \bar{X}_t\right) \cdot \text{output\_sign}$$
 
 **Understanding `ALPHA_DIR_CHART` vs `ALPHA_DIR_VS_USD`:**
 
-- **`ALPHA_DIR_CHART` ($\text{output\_sign} = +1.0$ unconditionally):** Because $\beta_t$ carries the natural sign of the pair (`EURUSD` $\beta \approx -1.0$, `USDJPY` $\beta \approx +0.8$), the $-\beta_t \bar{X}_t$ term automatically resolves Base/Quote orientation in chart space. Positive Alpha always signals chart-upward outperformance (`BUY` edge); negative Alpha always signals chart-downward outperformance (`SELL` edge).
-- **`ALPHA_DIR_VS_USD` ($\text{output\_sign} = -1.0$ for USD-Base pairs, $+1.0$ for USD-Quote pairs):** Flips USD-Base pairs (`USDJPY`, `USDCHF`, `USDCAD`) so that **positive Alpha consistently indicates strength of the non-USD currency leg** (`EUR`, `GBP`, `AUD`, `NZD`, `JPY`, `CHF`, `CAD`) relative to USD regardless of pair quotation order. For instance, when both `EUR` and `JPY` rally $+0.5\%$ against a flat USD, `EURUSD` (`+0.5%`) and `USDJPY` (`+0.5%`) both print `+0.5%` under `ALPHA_DIR_VS_USD`.
+- **`ALPHA_DIR_CHART` ($\text{output\_sign} = +1.0$ unconditionally):** Because $\beta_t$ carries the natural sign of the pair (`EURUSD` $\beta \approx -1.0$, `USDJPY` $\beta \approx +0.8$), the $-\beta_t \bar{X}_t$ term automatically resolves Base/Quote orientation in chart space. Positive Alpha always signals chart-upward outperformance (`BUY` edge); negative Alpha always signals chart-downward outperformance (`SELL` edge). Also recommended when comparing against non-USD benchmarks.
+- **`ALPHA_DIR_VS_USD` ($\text{output\_sign} = -1.0$ for USD-Base pairs, $+1.0$ for USD-Quote pairs):** Intended for USD-strength benchmarks (`USD_EW5`, `USD_EW7`, `USD_BBDXY`, `DXY`, `USDOLLAR`). Flips USD-Base pairs (`USDJPY`, `USDCHF`, `USDCAD`) so that **positive Alpha consistently indicates strength of the non-USD currency leg** (`EUR`, `GBP`, `AUD`, `NZD`, `JPY`, `CHF`, `CAD`) relative to USD regardless of quotation order.
 
 ### 2.2. Output Scaling Formulas
 
@@ -103,18 +101,20 @@ Let $L_{\text{high}} = \text{InpHighAlphaLvl}$ (default `0.25`) and $L_{\text{lo
 
 | Color Index | Condition | Default Color | Quantitative Regime Interpretation |
 | :---: | :--- | :---: | :--- |
-| **0** | $-L_{\text{low}} < \alpha_t < +L_{\text{low}}$ | `clrDarkGray` | Equilibrium / Noise (moves purely with EW-USD Beta) |
+| **0** | $-L_{\text{low}} < \alpha_t < +L_{\text{low}}$ | `clrDarkGray` | Equilibrium / Noise (moves purely with benchmark Beta) |
 | **1** | $+L_{\text{low}} \le \alpha_t < +L_{\text{high}}$ | `clrMediumSeaGreen` | Moderate positive excess return |
 | **2** | $\alpha_t \ge +L_{\text{high}}$ | `clrDodgerBlue` | Strong positive Alpha breakout / outperformance |
 | **3** | $-L_{\text{high}} < \alpha_t \le -L_{\text{low}}$ | `clrCoral` | Moderate negative excess return |
 | **4** | $\alpha_t \le -L_{\text{high}}$ | `clrCrimson` | Strong negative Alpha breakdown / underperformance |
 
-### 3.2. Direction, Scale, Plot & Color Modes
+### 3.2. Benchmark Source, Direction, Scale & Plot Modes
 
 | Setting | Mode | Analytical Behavior |
 | :--- | :--- | :--- |
+| `InpBenchSource` | `FX_BENCH_CUSTOM_SYMBOL` (default) | Uses any typed symbol in `InpBenchmarkSymbol` (e.g., `USD_EW5`, `USD_BBDXY`, `DXY`, `USDOLLAR`). |
+| `InpBenchSource` | `FX_BENCH_EW7_INTERNAL` | Uses the built-in 7-pair G8 Equal-Weighted USD Index (`CUSDIndexCalculator`). |
 | `InpDirMode` | `ALPHA_DIR_CHART` | `+Alpha` means chart-upward outperformance (`Long` edge); `-Alpha` means chart-downward (`Short` edge). |
-| `InpDirMode` | `ALPHA_DIR_VS_USD` | Isolates non-USD currency strength uniformly across all majors (`+Alpha` = strong non-USD currency). |
+| `InpDirMode` | `ALPHA_DIR_VS_USD` | Isolates non-USD currency strength uniformly across all USD pairs (`+Alpha` = strong non-USD currency). |
 | `InpScaleMode` | `ALPHA_SCALE_CUM_PCT` | Rolling window net excess return in percent (`%`, 3 digits). Recommended thresholds: `0.25 / 0.05`. |
 | `InpScaleMode` | `ALPHA_SCALE_BPS_BAR` | Average bar-by-bar excess return in basis points (`bps`, 3 digits). |
 | `InpScaleMode` | `ALPHA_SCALE_TSTAT_IR` | Noise-normalized regression t-Statistic (2 digits). Recommended thresholds: `2.00 / 0.50`. |
@@ -123,9 +123,9 @@ Let $L_{\text{high}} = \text{InpHighAlphaLvl}$ (default `0.25`) and $L_{\text{lo
 
 ---
 
-## 4. Enterprise MTF Fast-Path Protocol
+## 4. Enterprise MTF Fast-Path & Two-Pointer Sync Protocol
 
-When projecting higher-timeframe FX Alpha onto a lower-timeframe execution chart (`InpTimeframe > Period()`):
+When projecting higher-timeframe FX Alpha onto a lower-timeframe execution chart (`InpTimeframe > Period()`), or aligning a custom benchmark symbol:
 
 ```text
   HTF Domain (e.g. H1)
@@ -138,9 +138,10 @@ When projecting higher-timeframe FX Alpha onto a lower-timeframe execution chart
      Flat Step 0           Flat Step 1           Flat Step 2           Forming Block (Live)
 ```
 
-1. **Multi-Symbol Readiness Daemon:** `EnsureAllDataReady()` verifies `_Symbol` (if MTF) plus all 7 USD basket constituents via `CDataSync::EnsureHTFDataReady(...)`. `OnTimer()` polls asynchronously once per second during cold startup and triggers `ChartRedraw(0)` on completion. Transient data gaps on live ticks return `prev_calculated` rather than `0`.
-2. **Atomic HTF Sync & Two-Pointer Sweep:** On startup or HTF bar closure, `CopyRates()` pulls up to `InpMaxBars` HTF bars, executes `CFXAlphaCalculator` on the HTF domain, and projects Alpha values onto LTF bars via a single $O(N)$ linear sweep.
-3. **Live-Tick Binary Snapping:** Intra-bar ticks recompute only `live_idx = g_htf_count - 1` via Chan’s $O(1)$ formulas and update only the active forming LTF block located with $O(\log N)$ `ArrayBsearch()`.
+1. **Unified Source Readiness Daemon (`CFXAlphaCalculator::EnsureDataReady`):** Verifies `_Symbol` (if MTF) plus either the single `InpBenchmarkSymbol` (in `FX_BENCH_CUSTOM_SYMBOL` mode) or all 7 USD basket pairs (in `FX_BENCH_EW7_INTERNAL` mode) via `CDataSync::EnsureHTFDataReady(...)`. `OnTimer()` polls asynchronously once per second during cold startup and triggers `ChartRedraw(0)` on completion.
+2. **Custom Symbol Two-Pointer Alignment (`AcquireCustomBenchFull`):** Synchronizes benchmark `Close` values onto the target `ref_time[]` grid starting at `oldest_common = max(ref_time[history_start], bench_time[0])` via carry-forward pointers (`bench_time[ptr + 1] <= t`).
+3. **Timestamp-Safe Live Updates:** `AcquireCustomBenchNewBar()` and `AcquireCustomBenchLiveTick()` enforce `r[k].time <= t_closed` and `r[k].time <= t_live`, ensuring intra-bar ticks emitted by `Benchmarks_LiveService` stay strictly synchronized with bar boundaries.
+4. **Live-Tick MTF Binary Snapping:** Intra-bar ticks recompute only `live_idx = g_htf_count - 1` via Chan’s $O(1)$ formulas and update only the active forming LTF block located with $O(\log N)$ `ArrayBsearch()`.
 
 ---
 
@@ -151,13 +152,15 @@ When projecting higher-timeframe FX Alpha onto a lower-timeframe execution chart
 - **`InpTimeframe`** (*default: `PERIOD_CURRENT`*): Calculation timeframe (`PERIOD_CURRENT` or higher HTF `PERIOD_M15` to `PERIOD_MN1`).
 - **`InpMaxBars`** (*default: `3000`*): Maximum lookback horizon (minimum enforced: `200`).
 
-### === FX Alpha Core Settings ===
+### === FX Alpha & Benchmark Settings ===
 
 - **`InpAlphaPeriod`** (*default: `20`*): Rolling OLS regression window of log-returns (minimum enforced: `4`).
 - **`InpDirMode`** (*default: `ALPHA_DIR_CHART`*): Selects `ALPHA_DIR_CHART` or `ALPHA_DIR_VS_USD`.
 - **`InpScaleMode`** (*default: `ALPHA_SCALE_CUM_PCT`*): Selects `ALPHA_SCALE_CUM_PCT`, `ALPHA_SCALE_BPS_BAR`, or `ALPHA_SCALE_TSTAT_IR`.
+- **`InpBenchSource`** (*default: `FX_BENCH_CUSTOM_SYMBOL`*): Selects `FX_BENCH_CUSTOM_SYMBOL` (typed symbol) or `FX_BENCH_EW7_INTERNAL` (built-in 7-pair basket).
+- **`InpBenchmarkSymbol`** (*default: `"USD_EW5"`*): Name of the Custom/Synthetic or broker benchmark symbol (used when `InpBenchSource = FX_BENCH_CUSTOM_SYMBOL`, e.g., `"USD_EW5"`, `"USD_BBDXY"`, `"DXY"`, `"USDOLLAR"`).
 
-### === Forex Basket Symbols (7-Pair Equal-Weighted USD) ===
+### === Built-In EW7 Basket Symbols (Only if EW7_INTERNAL) ===
 
 - **`InpSymbolPrefix`** (*default: `""`*): Broker symbol prefix (e.g., `"FX:"`).
 - **`InpSymbolSuffix`** (*default: `""`*): Broker symbol suffix (e.g., `".m"`, `".raw"`).
@@ -190,12 +193,12 @@ When projecting higher-timeframe FX Alpha onto a lower-timeframe execution chart
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────┐
-│                       FX ALPHA PRO PLAYBOOKS                           │
+│                     FX ALPHA PRO (v3.00) PLAYBOOKS                     │
 ├────────────────────────────────────────────────────────────────────────┤
 │ 1. Statistically Valid Alpha:  Use ALPHA_SCALE_TSTAT_IR; trade breakouts│
 │                                only when |t-Stat| >= 2.0 (95% conf.).  │
-│ 2. True Leader Filtering:      On EURUSD long setups, require positive │
-│                                Alpha (>= +0.25%) rather than USD drop. │
+│ 2. Portfolio-Exact Alpha:      Use USD_EW5 to isolate true currency    │
+│                                edge against your 5 traded FX pairs.    │
 │ 3. Cross-Currency Alpha Pair:  Under ALPHA_DIR_VS_USD, pair highest    │
 │                                +Alpha currency vs lowest -Alpha one.   │
 │ 4. MTF Alpha Bias Alignment:   Restrict M15 entries to direction of H1 │
@@ -205,18 +208,18 @@ When projecting higher-timeframe FX Alpha onto a lower-timeframe execution chart
 
 ### 6.1. Playbook 1: Noise-Filtered Significance Filter (`ALPHA_SCALE_TSTAT_IR`)
 
-- **Setup:** `InpScaleMode = ALPHA_SCALE_TSTAT_IR`, `InpHighAlphaLvl = 2.0`, `InpLowAlphaLvl = 0.5`.
-- **Logic:** Because `t-Stat` scales excess return by its own residual noise, values between `-0.5` and `+0.5` (`clrDarkGray`) represent pure benchmark-driven noise. Sustained readings `>= +2.0` (`clrDodgerBlue`) confirm statistically significant upward idiosyncratic flow independent of USD moves.
+- **Setup:** `InpScaleMode = ALPHA_SCALE_TSTAT_IR`, `InpBenchSource = FX_BENCH_CUSTOM_SYMBOL`, `InpBenchmarkSymbol = "USD_EW5"`, `InpHighAlphaLvl = 2.0`, `InpLowAlphaLvl = 0.5`.
+- **Logic:** Because `t-Stat` scales excess return by its own residual noise, values between `-0.5` and `+0.5` (`clrDarkGray`) represent pure USD-driven noise. Sustained readings `>= +2.0` (`clrDodgerBlue`) confirm statistically significant upward idiosyncratic flow independent of the USD basket.
 
 ### 6.2. Playbook 2: Idiosyncratic Leader Confirmation (`ALPHA_DIR_CHART`)
 
 - **Setup:** `InpScaleMode = ALPHA_SCALE_CUM_PCT`, `InpDirMode = ALPHA_DIR_CHART`.
-- **Logic:** When a trend breakout triggers on `GBPUSD` or `AUDUSD`, verify `BufferAlpha > +0.05%` (`clrMediumSeaGreen` / `clrDodgerBlue`). Avoid longing pairs printing negative Alpha even if price ticks higher briefly on a weak USD spike—those pairs are lagging the rest of the FX market.
+- **Logic:** When a trend breakout triggers on `GBPUSD` or `AUDUSD`, verify `BufferAlpha > +0.05%` (`clrMediumSeaGreen` / `clrDodgerBlue`). Avoid longing pairs printing negative Alpha against `USD_EW5` even if price ticks higher briefly on a weak USD spike—those pairs are lagging the rest of your FX portfolio.
 
 ### 6.3. Playbook 3: Uniform Non-USD Currency Strength Isolation (`ALPHA_DIR_VS_USD`)
 
-- **Setup:** Switch `InpDirMode = ALPHA_DIR_VS_USD` across major charts.
-- **Logic:** Every chart now displays the excess return of its non-USD currency leg (`EUR`, `GBP`, `AUD`, `NZD`, `JPY`, `CHF`, `CAD`) against USD. Comparing `EURUSD` Alpha (`+0.30%`) vs `USDJPY` Alpha (`-0.25%`) immediately identifies `EURJPY` (`Long`) as an asymmetric cross-pair candidate.
+- **Setup:** Switch `InpDirMode = ALPHA_DIR_VS_USD` across major charts benchmarked against `USD_EW5` or `USD_BBDXY`.
+- **Logic:** Every chart now displays the excess return of its non-USD currency leg (`EUR`, `GBP`, `AUD`, `JPY`, `CHF`) against USD. Comparing `EURUSD` Alpha (`+0.30%`) vs `USDJPY` Alpha (`-0.25%`) immediately identifies `EURJPY` (`Long`) as an asymmetric cross-pair candidate.
 
 ### 6.4. Playbook 4: Multi-Timeframe Alpha Regime Filtering
 
@@ -242,24 +245,19 @@ When projecting higher-timeframe FX Alpha onto a lower-timeframe execution chart
 
 ### Expert Advisor / Quantitative Integration (`iCustom`)
 
+Notice that **`InpBenchSource`** (`6th` input) and **`InpBenchmarkSymbol`** (`7th` input) precede the built-in EW7 basket inputs:
+
 ```mql5
-//--- Create handle for Native or MTF FX Alpha Pro (v2.00 - Specialized EW-USD)
+//--- Create handle for FX Alpha Pro (v3.00 - Custom/Synthetic Benchmark Mode)
 int handle = iCustom(_Symbol, _Period, "FX_Alpha_Pro",
-                     PERIOD_CURRENT,             // InpTimeframe
-                     3000,                       // InpMaxBars
-                     20,                         // InpAlphaPeriod
-                     ALPHA_DIR_CHART,            // InpDirMode
-                     ALPHA_SCALE_TSTAT_IR,       // InpScaleMode
-                     "",                         // InpSymbolPrefix
-                     "",                         // InpSymbolSuffix
-                     "EURUSD",                   // InpSymEURUSD
-                     "GBPUSD",                   // InpSymGBPUSD
-                     "AUDUSD",                   // InpSymAUDUSD
-                     "NZDUSD",                   // InpSymNZDUSD
-                     "USDJPY",                   // InpSymUSDJPY
-                     "USDCHF",                   // InpSymUSDCHF
-                     "USDCAD"                    // InpSymUSDCAD
-                     // ... visual parameters fall back to defaults
+                     PERIOD_CURRENT,             // 1. InpTimeframe
+                     3000,                       // 2. InpMaxBars
+                     20,                         // 3. InpAlphaPeriod
+                     ALPHA_DIR_CHART,            // 4. InpDirMode
+                     ALPHA_SCALE_TSTAT_IR,       // 5. InpScaleMode
+                     FX_BENCH_CUSTOM_SYMBOL,     // 6. InpBenchSource
+                     "USD_EW5"                   // 7. InpBenchmarkSymbol (e.g. USD_EW5, USD_BBDXY, DXY)
+                     // Remaining EW7 & visual parameters use defaults
                     );
 
 if(handle == INVALID_HANDLE)
@@ -269,6 +267,9 @@ if(handle == INVALID_HANDLE)
   }
 
 //--- Read latest finalized (closed bar) Alpha value
+if(BarsCalculated(handle) < 30)
+   return;
+
 double alpha_val[];
 ArraySetAsSeries(alpha_val, true);
 
