@@ -4,7 +4,7 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "2.03" // Unified Diagnostic Logging for Both Anchor-Calibrated & Manual Modes
+#property version     "2.04" // Deferred Market Watch Subscription (Disabled Recipes Never Pollute Market Watch)
 #property description "Reusable engine for creating, backfilling, and live-streaming Custom Symbol benchmarks."
 
 #ifndef SYNTHETIC_BENCHMARK_ENGINE_MQH
@@ -90,8 +90,10 @@ public:
                           const string formula_text = "");
 
    void              ClearLegs(void);
-   bool              AddLeg(const string symbol, const double weight, const bool use_ask_for_bid, const double leg_scale = 1.0);
+   bool              AddLeg(const string symbol, const double weight, const bool use_ask_for_bid,
+                            const double leg_scale = 1.0, const bool subscribe = true);
    bool              ValidateAllLegsExist(void) const;
+   bool              SubscribeAllLegs(void);
 
    bool              EnsureCustomSymbol(const string session_origin_symbol = "");
    bool              SyncAndBuildHistory(const datetime start_time,
@@ -104,7 +106,7 @@ public:
 
    // Zero-Recompile Recipe Persistence (MQL5\Files\SyntheticBenchmarks\<Symbol>.cfg)
    bool              SaveRecipe(const bool live_enabled);
-   bool              LoadRecipe(const string recipe_filename);
+   bool              LoadRecipe(const string recipe_filename, const bool subscribe = true);
 
    string            GetSymbolName(void)       const { return m_symbol; }
    int               GetLegCount(void)         const { return m_leg_count; }
@@ -193,7 +195,6 @@ string CSyntheticBenchmarkEngine::BuildDynamicFormulaText(void) const
       return f;
      }
 
-// Arithmetic Sum Formula Representation
    string f = DoubleToString(m_base_multiplier, 4) + "*(";
    for(int k = 0; k < m_leg_count; k++)
      {
@@ -298,24 +299,29 @@ void CSyntheticBenchmarkEngine::ClearLegs(void)
   }
 
 //+------------------------------------------------------------------+
-//| Add Component Leg & Subscribe to Market Watch                    |
+//| Add Component Leg (Optional Deferred Market Watch Subscription)  |
 //+------------------------------------------------------------------+
 bool CSyntheticBenchmarkEngine::AddLeg(const string symbol, const double weight,
-                                       const bool use_ask_for_bid, const double leg_scale)
+                                       const bool use_ask_for_bid, const double leg_scale,
+                                       const bool subscribe)
   {
    if(symbol == "" || weight == 0.0)
       return false;
 
    if(!SymbolInfoInteger(symbol, SYMBOL_EXIST))
      {
-      PrintFormat("SyntheticEngine Error: Component symbol '%s' does not exist on this broker.", symbol);
+      if(subscribe)
+         PrintFormat("SyntheticEngine Error: Component symbol '%s' does not exist on this broker.", symbol);
       return false;
      }
 
-   if(!SymbolSelect(symbol, true))
+   if(subscribe)
      {
-      PrintFormat("SyntheticEngine Error: Failed to select component symbol '%s' in Market Watch.", symbol);
-      return false;
+      if(!SymbolSelect(symbol, true))
+        {
+         PrintFormat("SyntheticEngine Error: Failed to select component symbol '%s' in Market Watch.", symbol);
+         return false;
+        }
      }
 
    double pt = SymbolInfoDouble(symbol, SYMBOL_POINT);
@@ -353,15 +359,43 @@ bool CSyntheticBenchmarkEngine::ValidateAllLegsExist(void) const
   }
 
 //+------------------------------------------------------------------+
+//| Subscribe All Legs to Market Watch & Refresh Point/Digits Cache  |
+//+------------------------------------------------------------------+
+bool CSyntheticBenchmarkEngine::SubscribeAllLegs(void)
+  {
+   if(m_leg_count < 1)
+      return false;
+
+   for(int k = 0; k < m_leg_count; k++)
+     {
+      if(!SymbolInfoInteger(m_legs[k].symbol, SYMBOL_EXIST))
+         return false;
+
+      if(!SymbolSelect(m_legs[k].symbol, true))
+        {
+         PrintFormat("SyntheticEngine Error: Failed to select component symbol '%s' in Market Watch.", m_legs[k].symbol);
+         return false;
+        }
+
+      double pt = SymbolInfoDouble(m_legs[k].symbol, SYMBOL_POINT);
+      int    dg = (int)SymbolInfoInteger(m_legs[k].symbol, SYMBOL_DIGITS);
+      if(pt <= 0.0)
+         pt = MathPow(10.0, -(double)dg);
+
+      m_legs[k].point  = pt;
+      m_legs[k].digits = dg;
+     }
+
+   return true;
+  }
+
+//+------------------------------------------------------------------+
 //| Create / Configure Non-Tradable Analysis Custom Symbol           |
 //+------------------------------------------------------------------+
 bool CSyntheticBenchmarkEngine::EnsureCustomSymbol(const string session_origin_symbol)
   {
-   if(m_leg_count < 1)
-     {
-      Print("SyntheticEngine Error: At least 1 component leg is required.");
+   if(!SubscribeAllLegs())
       return false;
-     }
 
    string origin = (session_origin_symbol != "") ? session_origin_symbol : m_legs[0].symbol;
 
@@ -866,9 +900,9 @@ bool CSyntheticBenchmarkEngine::SaveRecipe(const bool live_enabled)
   }
 
 //+------------------------------------------------------------------+
-//| Load Zero-Recompile Recipe from MQL5\Files\SyntheticBenchmarks\  |
+//| Load Zero-Recompile Recipe (Optional Market Watch Subscribe)     |
 //+------------------------------------------------------------------+
-bool CSyntheticBenchmarkEngine::LoadRecipe(const string recipe_filename)
+bool CSyntheticBenchmarkEngine::LoadRecipe(const string recipe_filename, const bool subscribe)
   {
    string path = recipe_filename;
    if(StringFind(path, SYNTH_RECIPE_DIR) != 0)
@@ -976,7 +1010,7 @@ bool CSyntheticBenchmarkEngine::LoadRecipe(const string recipe_filename)
       bool   l_ask   = (StringToInteger(parts[2]) != 0);
       double l_scale = (n >= 4) ? StringToDouble(parts[3]) : 1.0;
 
-      if(!AddLeg(l_sym, l_w, l_ask, l_scale))
+      if(!AddLeg(l_sym, l_w, l_ask, l_scale, subscribe))
          return false;
      }
 
