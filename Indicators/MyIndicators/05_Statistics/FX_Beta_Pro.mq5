@@ -3,8 +3,8 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "2.00" // Specialized FX Edition: Pure EW-USD Benchmark, Auto-Orientation & Chan O(1)
-#property description "FX-Specific Rolling Beta Oscillator against Equal-Weighted 7-Pair G8 USD Index."
+#property version     "3.00" // Dual Benchmark Source: Custom/Synthetic Symbol (e.g. USD_EW5) or Built-In EW7
+#property description "FX-Specific Rolling Beta Oscillator against Synthetic/Custom USD Benchmark or Built-In EW7."
 #property description "Features Auto USD Base/Quote Orientation Alignment, Chan O(1) Live-Tick Math & MTF Fast-Path."
 
 #property indicator_separate_window
@@ -24,44 +24,46 @@
 
 //--- Input Parameters ---
 input group "=== Timeframe & History Settings ==="
-input ENUM_TIMEFRAMES      InpTimeframe      = PERIOD_CURRENT;     // Calculation Timeframe (Current or HTF)
-input int                  InpMaxBars        = 3000;               // Maximum Calculation Bars
+input ENUM_TIMEFRAMES      InpTimeframe       = PERIOD_CURRENT;        // Calculation Timeframe (Current or HTF)
+input int                  InpMaxBars         = 3000;                  // Maximum Calculation Bars
 
-input group "=== FX Beta Core Settings ==="
-input int                  InpBetaPeriod     = 20;                 // Rolling Beta Lookback Period
-input ENUM_FX_ORIENT_MODE  InpOrientMode     = FX_ORIENT_ALIGNED;  // Pair Orientation (Auto-Aligned / Raw Chart)
+input group "=== FX Beta & Benchmark Settings ==="
+input int                  InpBetaPeriod      = 20;                    // Rolling Beta Lookback Period
+input ENUM_FX_ORIENT_MODE  InpOrientMode      = FX_ORIENT_ALIGNED;     // Pair Orientation (Auto-Aligned / Raw Chart)
+input ENUM_FX_BENCH_SOURCE InpBenchSource     = FX_BENCH_CUSTOM_SYMBOL;// Benchmark Source (Custom Symbol / EW7 Basket)
+input string               InpBenchmarkSymbol = "USD_EW5";             // Custom/Synthetic Benchmark Symbol Name
 
 //+------------------------------------------------------------------+
 //|                                                                  |
 //+------------------------------------------------------------------+
-input group "=== Forex Basket Symbols (7-Pair Equal-Weighted USD) ==="
-input string               InpSymbolPrefix   = "";                 // Broker Symbol Prefix (e.g. "FX:")
-input string               InpSymbolSuffix   = "";                 // Broker Symbol Suffix (e.g. ".m", ".raw")
-input string               InpSymEURUSD      = "EURUSD";           // EUR/USD Base Name
-input string               InpSymGBPUSD      = "GBPUSD";           // GBP/USD Base Name
-input string               InpSymAUDUSD      = "AUDUSD";           // AUD/USD Base Name
-input string               InpSymNZDUSD      = "NZDUSD";           // NZD/USD Base Name
-input string               InpSymUSDJPY      = "USDJPY";           // USD/JPY Base Name
-input string               InpSymUSDCHF      = "USDCHF";           // USD/CHF Base Name
-input string               InpSymUSDCAD      = "USDCAD";           // USD/CAD Base Name
+input group "=== Built-In EW7 Basket Symbols (Only if EW7_INTERNAL) ==="
+input string               InpSymbolPrefix    = "";                    // Broker Symbol Prefix (e.g. "FX:")
+input string               InpSymbolSuffix    = "";                    // Broker Symbol Suffix (e.g. ".m", ".raw")
+input string               InpSymEURUSD       = "EURUSD";              // EUR/USD Base Name
+input string               InpSymGBPUSD       = "GBPUSD";              // GBP/USD Base Name
+input string               InpSymAUDUSD       = "AUDUSD";              // AUD/USD Base Name
+input string               InpSymNZDUSD       = "NZDUSD";              // NZD/USD Base Name
+input string               InpSymUSDJPY       = "USDJPY";              // USD/JPY Base Name
+input string               InpSymUSDCHF       = "USDCHF";              // USD/CHF Base Name
+input string               InpSymUSDCAD       = "USDCAD";              // USD/CAD Base Name
 
 input group "=== Visual Settings - Beta Curve ==="
-input ENUM_BETA_COLOR_MODE InpColorMode      = BETA_COLOR_REGIME;  // Color Logic (5-Zone / Sign / Single)
-input double               InpHighBetaLvl    = 1.00;               // High-Beta Threshold (>= 1.00)
-input double               InpLowBetaLvl     = 0.25;               // Neutral/Decoupled Threshold (< 0.25)
-input ENUM_LINE_STYLE      InpLineStyle      = STYLE_SOLID;        // Beta Line Style
-input int                  InpLineWidth      = 2;                  // Beta Line Width
-input color                InpColorSingle    = clrDodgerBlue;      // Single-Color Mode Color
-input color                InpColorNeutral   = clrDarkGray;        // Zone Color: Neutral / Decoupled
-input color                InpColorPosNorm   = clrMediumSeaGreen;  // Zone Color: Positive Normal (+0.25..+1.0)
-input color                InpColorPosHigh   = clrDodgerBlue;      // Zone Color: Positive High-Beta (>= +1.0)
-input color                InpColorNegNorm   = clrCoral;           // Zone Color: Inverse Normal (-1.0..-0.25)
-input color                InpColorNegHigh   = clrCrimson;         // Zone Color: Inverse Strong (<= -1.0)
+input ENUM_BETA_COLOR_MODE InpColorMode       = BETA_COLOR_REGIME;     // Color Logic (5-Zone / Sign / Single)
+input double               InpHighBetaLvl     = 1.00;                  // High-Beta Threshold (>= 1.00)
+input double               InpLowBetaLvl      = 0.25;                  // Neutral/Decoupled Threshold (< 0.25)
+input ENUM_LINE_STYLE      InpLineStyle       = STYLE_SOLID;           // Beta Line Style
+input int                  InpLineWidth       = 2;                     // Beta Line Width
+input color                InpColorSingle     = clrDodgerBlue;         // Single-Color Mode Color
+input color                InpColorNeutral    = clrDarkGray;           // Zone Color: Neutral / Decoupled
+input color                InpColorPosNorm    = clrMediumSeaGreen;     // Zone Color: Positive Normal (+0.25..+1.0)
+input color                InpColorPosHigh    = clrDodgerBlue;         // Zone Color: Positive High-Beta (>= +1.0)
+input color                InpColorNegNorm    = clrCoral;              // Zone Color: Inverse Normal (-1.0..-0.25)
+input color                InpColorNegHigh    = clrCrimson;            // Zone Color: Inverse Strong (<= -1.0)
 
 input group "=== Reference Level Lines ==="
-input bool                 InpShowRefLevels  = true;               // Display Reference Levels (+1.0, 0.0, -1.0)
-input color                InpLevelColor     = clrDarkGray;        // Reference Levels Color
-input ENUM_LINE_STYLE      InpLevelStyle     = STYLE_DOT;          // Reference Levels Style
+input bool                 InpShowRefLevels   = true;                  // Display Reference Levels (+1.0, 0.0, -1.0)
+input color                InpLevelColor      = clrDarkGray;           // Reference Levels Color
+input ENUM_LINE_STYLE      InpLevelStyle      = STYLE_DOT;             // Reference Levels Style
 
 //--- Indicator Output Buffers ---
 double BufferBeta[];
@@ -83,19 +85,14 @@ int             g_htf_count     = 0;
 datetime        g_last_htf_time = 0;
 
 //+------------------------------------------------------------------+
-//| Helper: Check Data Readiness for 7-Pair USD Basket & Target      |
+//| Helper: Check Data Readiness for Active Benchmark & Target       |
 //+------------------------------------------------------------------+
 bool EnsureAllDataReady(const ENUM_TIMEFRAMES tf, const int required_bars)
   {
    if(g_is_mtf_mode && !CDataSync::EnsureHTFDataReady(_Symbol, tf, required_bars))
       return false;
 
-   for(int s = 0; s < USD_BASKET_SIZE; s++)
-     {
-      if(!CDataSync::EnsureHTFDataReady(g_calculator.GetBasketSymbol(s), tf, required_bars))
-         return false;
-     }
-   return true;
+   return g_calculator.EnsureDataReady(tf, required_bars);
   }
 
 //+------------------------------------------------------------------+
@@ -171,27 +168,44 @@ int OnInit()
       IndicatorSetInteger(INDICATOR_LEVELS, 0);
      }
 
-// 6. Initialize Specialized FX Beta Calculator
-   string s0 = InpSymbolPrefix + InpSymEURUSD + InpSymbolSuffix;
-   string s1 = InpSymbolPrefix + InpSymGBPUSD + InpSymbolSuffix;
-   string s2 = InpSymbolPrefix + InpSymAUDUSD + InpSymbolSuffix;
-   string s3 = InpSymbolPrefix + InpSymNZDUSD + InpSymbolSuffix;
-   string s4 = InpSymbolPrefix + InpSymUSDJPY + InpSymbolSuffix;
-   string s5 = InpSymbolPrefix + InpSymUSDCHF + InpSymbolSuffix;
-   string s6 = InpSymbolPrefix + InpSymUSDCAD + InpSymbolSuffix;
+// 6. Initialize Specialized FX Beta Calculator (Custom Symbol or Built-In EW7)
+   bool init_ok = false;
+   if(InpBenchSource == FX_BENCH_CUSTOM_SYMBOL)
+     {
+      string clean_bench = InpBenchmarkSymbol;
+      StringTrimLeft(clean_bench);
+      StringTrimRight(clean_bench);
 
-   if(!g_calculator.Init(_Symbol, s0, s1, s2, s3, s4, s5, s6,
-                         InpBetaPeriod, InpOrientMode, InpColorMode,
-                         InpHighBetaLvl, InpLowBetaLvl, InpMaxBars))
+      init_ok = g_calculator.Init(_Symbol, clean_bench,
+                                  InpBetaPeriod, InpOrientMode, InpColorMode,
+                                  InpHighBetaLvl, InpLowBetaLvl, InpMaxBars);
+     }
+   else
+     {
+      string s0 = InpSymbolPrefix + InpSymEURUSD + InpSymbolSuffix;
+      string s1 = InpSymbolPrefix + InpSymGBPUSD + InpSymbolSuffix;
+      string s2 = InpSymbolPrefix + InpSymAUDUSD + InpSymbolSuffix;
+      string s3 = InpSymbolPrefix + InpSymNZDUSD + InpSymbolSuffix;
+      string s4 = InpSymbolPrefix + InpSymUSDJPY + InpSymbolSuffix;
+      string s5 = InpSymbolPrefix + InpSymUSDCHF + InpSymbolSuffix;
+      string s6 = InpSymbolPrefix + InpSymUSDCAD + InpSymbolSuffix;
+
+      init_ok = g_calculator.Init(_Symbol, s0, s1, s2, s3, s4, s5, s6,
+                                  InpBetaPeriod, InpOrientMode, InpColorMode,
+                                  InpHighBetaLvl, InpLowBetaLvl, InpMaxBars);
+     }
+
+   if(!init_ok)
      {
       Print("Critical Error: Failed to initialize FX Beta Calculator.");
       return INIT_PARAMETERS_INCORRECT;
      }
 
    string orient_str = (InpOrientMode == FX_ORIENT_ALIGNED) ? "Aligned" : "Raw";
+   string bench_str  = g_calculator.GetBenchmarkSymbol();
    string tf_str     = g_is_mtf_mode ? (" [" + EnumToString(g_calc_timeframe) + "]") : "";
 
-   string short_name = StringFormat("FX Beta(%d | %s)%s", InpBetaPeriod, orient_str, tf_str);
+   string short_name = StringFormat("FX Beta(%d | %s | %s)%s", InpBetaPeriod, bench_str, orient_str, tf_str);
    IndicatorSetString(INDICATOR_SHORTNAME, short_name);
    PlotIndexSetString(0, PLOT_LABEL, "FX Beta");
 
@@ -227,7 +241,6 @@ int OnCalculate(const int rates_total,
    if(rates_total < required_bars)
       return 0;
 
-// Enforce chronological indexing (0 = oldest bar)
    ArraySetAsSeries(time,  false);
    ArraySetAsSeries(close, false);
 
