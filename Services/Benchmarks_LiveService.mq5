@@ -4,7 +4,7 @@
 //+------------------------------------------------------------------+
 #property service
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "1.02" // Passive Recipe Inspection (Never Subscribes Disabled/Filtered Legs to Market Watch)
+#property version     "1.03" // 15-Min Default Reload Interval & Whitelist/Leg-Aware Change Guard (Zero Log Spam)
 #property description "Dynamically loads enabled recipes from MQL5\\Files\\SyntheticBenchmarks\\ and streams live ticks."
 
 #include <MyIncludes\SyntheticBenchmark_Engine.mqh>
@@ -16,7 +16,7 @@ input string InpActiveSymbols     = "";   // Whitelist (Comma-Separated e.g. "US
 input group "=== Synchronization & Feed Settings ==="
 input int    InpStartupGapDays    = 14;   // Startup M1 Catch-Up Window if Empty (Days)
 input int    InpPollIntervalMs    = 100;  // Tick Poll Interval (ms, recommended 100-250)
-input int    InpReloadIntervalSec = 60;   // Auto-Scan Recipe Folder Interval (sec, 0 = Startup Only)
+input int    InpReloadIntervalSec = 900;  // Auto-Scan Recipe Folder Interval (sec, 900 = 15 min, 0 = Startup Only)
 
 //--- Pointer-Safe Slot Wrapping Engine Instance
 struct SBenchmarkSlot
@@ -125,7 +125,6 @@ void LoadAndSyncAllRecipes(const string &whitelist[], const int wl_count)
          continue;
         }
 
-      // Now that the recipe is verified & active, EnsureCustomSymbol subscribes its legs & symbol
       if(!eng.EnsureCustomSymbol())
         {
          delete eng;
@@ -152,9 +151,9 @@ void LoadAndSyncAllRecipes(const string &whitelist[], const int wl_count)
   }
 
 //+------------------------------------------------------------------+
-//| Helper: Detect Recipe File Additions / Modifications             |
+//| Helper: Detect Actionable Recipe Additions / Modifications       |
 //+------------------------------------------------------------------+
-bool HaveRecipesChanged(void)
+bool HaveRecipesChanged(const string &whitelist[], const int wl_count)
   {
    string found_file = "";
    long search_h = FileFindFirst(SYNTH_RECIPE_DIR + "\\*.cfg", found_file);
@@ -184,8 +183,13 @@ bool HaveRecipesChanged(void)
       if(!found_in_slots)
         {
          CSyntheticBenchmarkEngine check;
-         if(check.LoadRecipe(found_file, false) && check.IsLiveEnabled())
+         if(check.LoadRecipe(found_file, false) &&
+            check.IsLiveEnabled() &&
+            IsSymbolAllowedByFilter(check.GetSymbolName(), whitelist, wl_count) &&
+            check.ValidateAllLegsExist())
+           {
             changed = true;
+           }
         }
      }
    while(!changed && FileFindNext(search_h, found_file));
@@ -229,7 +233,8 @@ void OnStart()
    ulong last_scan_ms = GetTickCount64();
    ulong reload_ms    = (InpReloadIntervalSec > 0) ? ((ulong)InpReloadIntervalSec * 1000) : 0;
 
-   PrintFormat("Benchmarks_LiveService Running: %d active benchmark(s), Poll=%d ms.", g_slot_count, poll_ms);
+   PrintFormat("Benchmarks_LiveService Running: %d active benchmark(s), Poll=%d ms, ReloadCheck=%d sec.",
+               g_slot_count, poll_ms, InpReloadIntervalSec);
 
    while(!IsStopped())
      {
@@ -245,9 +250,9 @@ void OnStart()
          if(now_ms - last_scan_ms >= reload_ms)
            {
             last_scan_ms = now_ms;
-            if(HaveRecipesChanged())
+            if(HaveRecipesChanged(whitelist, wl_count))
               {
-               Print("Benchmarks_LiveService: Recipe change detected, hot-reloading...");
+               Print("Benchmarks_LiveService: Actionable recipe change detected, hot-reloading...");
                LoadAndSyncAllRecipes(whitelist, wl_count);
               }
            }
