@@ -3,9 +3,9 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "1.03" // Updated 2026 BBDXY Rebalance Weights (Effective Post-Close 2026.06.30) & Anchor Date
+#property version     "1.04" // 2026 BBDXY Weights with Official 7.00% CNH Exposure Cap Enforced
 #property description "Creates USD_EW5, USD_EW6, USD_EW7, or USD_BBDXY under Custom\\Benchmarks\\"
-#property description "Note: BBDXY weights take effect after 2026.06.30 close; re-check annual Bloomberg rebalance each June."
+#property description "Note: BBDXY 2026 weights take effect after 2026.06.30 close; re-check annual Bloomberg rebalance each June."
 #property script_show_inputs
 
 #include <MyIncludes\SyntheticBenchmark_Engine.mqh>
@@ -16,7 +16,7 @@ enum ENUM_FX_BENCHMARK_PRESET
    FX_PRESET_USD_EW5,    // USD_EW5 (5 Portfolio FX Pairs, Equal Weight 0.20)
    FX_PRESET_USD_EW6,    // USD_EW6 (6 Majors incl. USDCAD, Equal Weight 1/6)
    FX_PRESET_USD_EW7,    // USD_EW7 (7 G8 Pairs incl. NZDUSD & USDCAD, Weight 1/7)
-   FX_PRESET_USD_BBDXY   // USD_BBDXY (2026 10-Pair Re-Normalized BBDXY Proxy)
+   FX_PRESET_USD_BBDXY   // USD_BBDXY (2026 10-Pair Proxy with 7% CNH Cap)
   };
 
 //--- Script Inputs
@@ -121,18 +121,19 @@ void OnStart()
          else
            {
             // Bloomberg BBDXY 2026 Annual Rebalance (Effective after close of June 30, 2026):
-            // 10 broker-available pairs (94.36% of full 12-currency basket, excluding INR 3.14% & TWD 2.50%),
-            // re-normalized cleanly to sum(|w|) = 1.00000. Update annually after each June rebalance.
-            legs_ok = engine.AddLeg("EURUSD", -0.30744, true)  &&
-                      engine.AddLeg("USDJPY",  0.13565, false) &&
-                      engine.AddLeg("USDCAD",  0.11668, false) &&
-                      engine.AddLeg("USDMXN",  0.10418, false) &&
-                      engine.AddLeg("GBPUSD", -0.09517, true)  &&
-                      engine.AddLeg("USDCNH",  0.07418, false) &&
-                      engine.AddLeg("USDCHF",  0.05733, false) &&
-                      engine.AddLeg("AUDUSD", -0.04631, true)  &&
-                      engine.AddLeg("USDKRW",  0.03413, false) &&
-                      engine.AddLeg("USDSGD",  0.02893, false);
+            // CNH capped strictly at 7.00% per Bloomberg methodology; remaining 9 available currencies
+            // (87.36% without INR 3.14% & TWD 2.50%) re-normalized to 93.00% -> sum(|w|) = 1.00000.
+            // Update annually after each June rebalance.
+            legs_ok = engine.AddLeg("EURUSD", -0.30883, true)  &&
+                      engine.AddLeg("USDJPY",  0.13626, false) &&
+                      engine.AddLeg("USDCAD",  0.11721, false) &&
+                      engine.AddLeg("USDMXN",  0.10465, false) &&
+                      engine.AddLeg("GBPUSD", -0.09560, true)  &&
+                      engine.AddLeg("USDCNH",  0.07000, false) &&
+                      engine.AddLeg("USDCHF",  0.05759, false) &&
+                      engine.AddLeg("AUDUSD", -0.04652, true)  &&
+                      engine.AddLeg("USDKRW",  0.03428, false) &&
+                      engine.AddLeg("USDSGD",  0.02906, false);
            }
 
    if(!legs_ok)
