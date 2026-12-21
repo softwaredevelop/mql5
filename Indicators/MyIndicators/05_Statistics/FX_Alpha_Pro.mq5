@@ -3,8 +3,8 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "2.00" // Specialized FX Edition: Pure EW-USD Benchmark, Chan O(1) & MTF Fast-Path
-#property description "FX-Specific Rolling Alpha Oscillator against Equal-Weighted 7-Pair G8 USD Index."
+#property version     "3.00" // Dual Benchmark Source: Custom/Synthetic Symbol (e.g. USD_EW5) or Built-In EW7
+#property description "FX-Specific Rolling Alpha Oscillator against Synthetic/Custom USD Benchmark or Built-In EW7."
 #property description "Supports Cum%, bps/bar, and Residual t-Stat scales with Chart/USD perspectives & MTF Fast-Path."
 
 #property indicator_separate_window
@@ -34,46 +34,48 @@ enum ENUM_ALPHA_PLOT_STYLE
 
 //--- Input Parameters ---
 input group "=== Timeframe & History Settings ==="
-input ENUM_TIMEFRAMES       InpTimeframe      = PERIOD_CURRENT;      // Calculation Timeframe (Current or HTF)
-input int                   InpMaxBars        = 3000;                // Maximum Calculation Bars
+input ENUM_TIMEFRAMES       InpTimeframe       = PERIOD_CURRENT;        // Calculation Timeframe (Current or HTF)
+input int                   InpMaxBars         = 3000;                  // Maximum Calculation Bars
 
-input group "=== FX Alpha Core Settings ==="
-input int                   InpAlphaPeriod    = 20;                  // Rolling Regression Window (Min: 4)
-input ENUM_ALPHA_DIR_MODE   InpDirMode        = ALPHA_DIR_CHART;     // Direction Perspective (Chart / Non-USD vs USD)
-input ENUM_ALPHA_SCALE_MODE InpScaleMode      = ALPHA_SCALE_CUM_PCT; // Output Scale (Cum% / bps per bar / t-Stat IR)
+input group "=== FX Alpha & Benchmark Settings ==="
+input int                   InpAlphaPeriod     = 20;                    // Rolling Regression Window (Min: 4)
+input ENUM_ALPHA_DIR_MODE   InpDirMode         = ALPHA_DIR_CHART;       // Direction Perspective (Chart / Non-USD vs USD)
+input ENUM_ALPHA_SCALE_MODE InpScaleMode       = ALPHA_SCALE_CUM_PCT;   // Output Scale (Cum% / bps per bar / t-Stat IR)
+input ENUM_FX_BENCH_SOURCE  InpBenchSource     = FX_BENCH_CUSTOM_SYMBOL;// Benchmark Source (Custom Symbol / EW7 Basket)
+input string                InpBenchmarkSymbol = "USD_EW5";             // Custom/Synthetic Benchmark Symbol Name
 
 //+------------------------------------------------------------------+
 //|                                                                  |
 //+------------------------------------------------------------------+
-input group "=== Forex Basket Symbols (7-Pair Equal-Weighted USD) ==="
-input string                InpSymbolPrefix   = "";                  // Broker Symbol Prefix (e.g. "FX:")
-input string                InpSymbolSuffix   = "";                  // Broker Symbol Suffix (e.g. ".m", ".raw")
-input string                InpSymEURUSD      = "EURUSD";            // EUR/USD Base Name
-input string                InpSymGBPUSD      = "GBPUSD";            // GBP/USD Base Name
-input string                InpSymAUDUSD      = "AUDUSD";            // AUD/USD Base Name
-input string                InpSymNZDUSD      = "NZDUSD";            // NZD/USD Base Name
-input string                InpSymUSDJPY      = "USDJPY";            // USD/JPY Base Name
-input string                InpSymUSDCHF      = "USDCHF";            // USD/CHF Base Name
-input string                InpSymUSDCAD      = "USDCAD";            // USD/CAD Base Name
+input group "=== Built-In EW7 Basket Symbols (Only if EW7_INTERNAL) ==="
+input string                InpSymbolPrefix    = "";                    // Broker Symbol Prefix (e.g. "FX:")
+input string                InpSymbolSuffix    = "";                    // Broker Symbol Suffix (e.g. ".m", ".raw")
+input string                InpSymEURUSD       = "EURUSD";              // EUR/USD Base Name
+input string                InpSymGBPUSD       = "GBPUSD";              // GBP/USD Base Name
+input string                InpSymAUDUSD       = "AUDUSD";              // AUD/USD Base Name
+input string                InpSymNZDUSD       = "NZDUSD";              // NZD/USD Base Name
+input string                InpSymUSDJPY       = "USDJPY";              // USD/JPY Base Name
+input string                InpSymUSDCHF       = "USDCHF";              // USD/CHF Base Name
+input string                InpSymUSDCAD       = "USDCAD";              // USD/CAD Base Name
 
 input group "=== Visual Settings - Alpha Curve ==="
-input ENUM_ALPHA_PLOT_STYLE InpPlotStyle      = ALPHA_PLOT_HISTOGRAM;// Plot Type (Line / Zero-Centered Histogram)
-input ENUM_ALPHA_COLOR_MODE InpColorMode      = ALPHA_COLOR_REGIME;  // Color Logic (5-Zone / Sign / Single)
-input double                InpHighAlphaLvl   = 0.25;                // Strong Alpha Threshold (e.g., 0.25% or 2.0 tStat)
-input double                InpLowAlphaLvl    = 0.05;                // Noise Dead-Zone Threshold (e.g., 0.05% or 0.5 tStat)
-input ENUM_LINE_STYLE       InpLineStyle      = STYLE_SOLID;         // Line Style (Line Mode)
-input int                   InpLineWidth      = 2;                   // Line / Histogram Width
-input color                 InpColorSingle    = clrDodgerBlue;       // Single-Color Mode Color
-input color                 InpColorNeutral   = clrDarkGray;         // Zone Color: Equilibrium / Noise
-input color                 InpColorPosNorm   = clrMediumSeaGreen;   // Zone Color: Positive Normal Alpha
-input color                 InpColorPosHigh   = clrDodgerBlue;       // Zone Color: Strong Positive Alpha
-input color                 InpColorNegNorm   = clrCoral;            // Zone Color: Negative Normal Alpha
-input color                 InpColorNegHigh   = clrCrimson;          // Zone Color: Strong Negative Alpha
+input ENUM_ALPHA_PLOT_STYLE InpPlotStyle       = ALPHA_PLOT_HISTOGRAM;  // Plot Type (Line / Zero-Centered Histogram)
+input ENUM_ALPHA_COLOR_MODE InpColorMode       = ALPHA_COLOR_REGIME;    // Color Logic (5-Zone / Sign / Single)
+input double                InpHighAlphaLvl    = 0.25;                  // Strong Alpha Threshold (e.g., 0.25% or 2.0 tStat)
+input double                InpLowAlphaLvl     = 0.05;                  // Noise Dead-Zone Threshold (e.g., 0.05% or 0.5 tStat)
+input ENUM_LINE_STYLE       InpLineStyle       = STYLE_SOLID;           // Line Style (Line Mode)
+input int                   InpLineWidth       = 2;                     // Line / Histogram Width
+input color                 InpColorSingle     = clrDodgerBlue;         // Single-Color Mode Color
+input color                 InpColorNeutral    = clrDarkGray;           // Zone Color: Equilibrium / Noise
+input color                 InpColorPosNorm    = clrMediumSeaGreen;     // Zone Color: Positive Normal Alpha
+input color                 InpColorPosHigh    = clrDodgerBlue;         // Zone Color: Strong Positive Alpha
+input color                 InpColorNegNorm    = clrCoral;              // Zone Color: Negative Normal Alpha
+input color                 InpColorNegHigh    = clrCrimson;            // Zone Color: Strong Negative Alpha
 
 input group "=== Reference Level Lines ==="
-input bool                  InpShowRefLevels  = true;                // Display +High, 0.0, -High Reference Levels
-input color                 InpLevelColor     = clrDarkGray;         // Reference Levels Color
-input ENUM_LINE_STYLE       InpLevelStyle     = STYLE_DOT;           // Reference Levels Style
+input bool                  InpShowRefLevels   = true;                  // Display +High, 0.0, -High Reference Levels
+input color                 InpLevelColor      = clrDarkGray;           // Reference Levels Color
+input ENUM_LINE_STYLE       InpLevelStyle      = STYLE_DOT;             // Reference Levels Style
 
 //--- Indicator Output Buffers ---
 double BufferAlpha[];
@@ -95,19 +97,14 @@ int             g_htf_count     = 0;
 datetime        g_last_htf_time = 0;
 
 //+------------------------------------------------------------------+
-//| Helper: Check Data Readiness for 7-Pair USD Basket & Target      |
+//| Helper: Check Data Readiness for Active Benchmark & Target       |
 //+------------------------------------------------------------------+
 bool EnsureAllDataReady(const ENUM_TIMEFRAMES tf, const int required_bars)
   {
    if(g_is_mtf_mode && !CDataSync::EnsureHTFDataReady(_Symbol, tf, required_bars))
       return false;
 
-   for(int s = 0; s < USD_BASKET_SIZE; s++)
-     {
-      if(!CDataSync::EnsureHTFDataReady(g_calculator.GetBasketSymbol(s), tf, required_bars))
-         return false;
-     }
-   return true;
+   return g_calculator.EnsureDataReady(tf, required_bars);
   }
 
 //+------------------------------------------------------------------+
@@ -187,7 +184,6 @@ int OnInit()
         }
       else
         {
-         // Omit redundant 0.0 level in Histogram mode (§15.2)
          IndicatorSetInteger(INDICATOR_LEVELS, 2);
          IndicatorSetDouble(INDICATOR_LEVELVALUE, 0, InpHighAlphaLvl);
          IndicatorSetInteger(INDICATOR_LEVELCOLOR, 0, InpLevelColor);
@@ -205,18 +201,34 @@ int OnInit()
       IndicatorSetInteger(INDICATOR_LEVELS, 0);
      }
 
-// 6. Initialize Specialized FX Alpha Calculator
-   string s0 = InpSymbolPrefix + InpSymEURUSD + InpSymbolSuffix;
-   string s1 = InpSymbolPrefix + InpSymGBPUSD + InpSymbolSuffix;
-   string s2 = InpSymbolPrefix + InpSymAUDUSD + InpSymbolSuffix;
-   string s3 = InpSymbolPrefix + InpSymNZDUSD + InpSymbolSuffix;
-   string s4 = InpSymbolPrefix + InpSymUSDJPY + InpSymbolSuffix;
-   string s5 = InpSymbolPrefix + InpSymUSDCHF + InpSymbolSuffix;
-   string s6 = InpSymbolPrefix + InpSymUSDCAD + InpSymbolSuffix;
+// 6. Initialize Specialized FX Alpha Calculator (Custom Symbol or Built-In EW7)
+   bool init_ok = false;
+   if(InpBenchSource == FX_BENCH_CUSTOM_SYMBOL)
+     {
+      string clean_bench = InpBenchmarkSymbol;
+      StringTrimLeft(clean_bench);
+      StringTrimRight(clean_bench);
 
-   if(!g_calculator.Init(_Symbol, s0, s1, s2, s3, s4, s5, s6,
-                         InpAlphaPeriod, InpDirMode, InpScaleMode, InpColorMode,
-                         InpHighAlphaLvl, InpLowAlphaLvl, InpMaxBars))
+      init_ok = g_calculator.Init(_Symbol, clean_bench,
+                                  InpAlphaPeriod, InpDirMode, InpScaleMode, InpColorMode,
+                                  InpHighAlphaLvl, InpLowAlphaLvl, InpMaxBars);
+     }
+   else
+     {
+      string s0 = InpSymbolPrefix + InpSymEURUSD + InpSymbolSuffix;
+      string s1 = InpSymbolPrefix + InpSymGBPUSD + InpSymbolSuffix;
+      string s2 = InpSymbolPrefix + InpSymAUDUSD + InpSymbolSuffix;
+      string s3 = InpSymbolPrefix + InpSymNZDUSD + InpSymbolSuffix;
+      string s4 = InpSymbolPrefix + InpSymUSDJPY + InpSymbolSuffix;
+      string s5 = InpSymbolPrefix + InpSymUSDCHF + InpSymbolSuffix;
+      string s6 = InpSymbolPrefix + InpSymUSDCAD + InpSymbolSuffix;
+
+      init_ok = g_calculator.Init(_Symbol, s0, s1, s2, s3, s4, s5, s6,
+                                  InpAlphaPeriod, InpDirMode, InpScaleMode, InpColorMode,
+                                  InpHighAlphaLvl, InpLowAlphaLvl, InpMaxBars);
+     }
+
+   if(!init_ok)
      {
       Print("Critical Error: Failed to initialize FX Alpha Calculator.");
       return INIT_PARAMETERS_INCORRECT;
@@ -225,10 +237,11 @@ int OnInit()
    string dir_str   = (InpDirMode == ALPHA_DIR_CHART) ? "Chart" : "vsUSD";
    string scale_str = (InpScaleMode == ALPHA_SCALE_CUM_PCT) ? "Cum%" :
                       ((InpScaleMode == ALPHA_SCALE_BPS_BAR) ? "bps" : "tStat");
+   string bench_str = g_calculator.GetBenchmarkSymbol();
    string tf_str    = g_is_mtf_mode ? (" [" + EnumToString(g_calc_timeframe) + "]") : "";
 
-   string short_name = StringFormat("FX Alpha(%d | %s %s)%s",
-                                    InpAlphaPeriod, dir_str, scale_str, tf_str);
+   string short_name = StringFormat("FX Alpha(%d | %s | %s %s)%s",
+                                    InpAlphaPeriod, bench_str, dir_str, scale_str, tf_str);
 
    IndicatorSetString(INDICATOR_SHORTNAME, short_name);
    PlotIndexSetString(0, PLOT_LABEL, "FX Alpha");
@@ -265,7 +278,6 @@ int OnCalculate(const int rates_total,
    if(rates_total < required_bars)
       return 0;
 
-// Enforce chronological indexing (0 = oldest bar)
    ArraySetAsSeries(time,  false);
    ArraySetAsSeries(close, false);
 
