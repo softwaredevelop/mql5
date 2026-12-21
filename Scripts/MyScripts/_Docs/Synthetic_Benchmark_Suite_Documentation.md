@@ -1,4 +1,4 @@
-# Synthetic Benchmark Suite (Engine v2.03)
+# Synthetic Benchmark Suite (Engine v2.04)
 
 ## Institutional Multi-Leg Custom Symbol Engine, FX & Equity Basket Builders & Zero-Recompile Live Feed Service for MetaTrader 5
 
@@ -17,18 +17,18 @@ Unlike MT5's manual GUI Synthetic Symbol formula engine—which cannot be create
 │                SYNTHETIC BENCHMARK SUITE 3-TIER ARCHITECTURE                  │
 ├───────────────────────────────────────────────────────────────────────────────┤
 │ 1. Build Scripts (On-Demand M1 Backfill & Symbol Provisioning)                │
-│    • Build_FX_Benchmark.mq5 (v1.03)     -> USD_EW5, USD_EW6, USD_EW7, BBDXY   │
+│    • Build_FX_Benchmark.mq5 (v1.04)     -> USD_EW5, USD_EW6, USD_EW7, BBDXY   │
 │    • Build_Equity_Benchmark.mq5 (v1.03) -> MAG7_EW, EQ_EW9                    │
 ├───────────────────────────────────────────────────────────────────────────────┤
-│ 2. Core Engine (SyntheticBenchmark_Engine.mqh v2.03)                          │
+│ 2. Core Engine (SyntheticBenchmark_Engine.mqh v2.04)                          │
 │    • Geometric Product & Arithmetic Buy-and-Hold Basket Math                  │
 │    • Anchor Base-100 Calibration & Two-Pointer M1 Timestamp Alignment         │
-│    • Custom Symbol Properties, Session Inheritance & .cfg Recipe Persistence    │
+│    • Deferred Market Watch Subscription & .cfg Recipe Persistence             │
 ├───────────────────────────────────────────────────────────────────────────────┤
-│ 3. Live Service (Benchmarks_LiveService.mq5 v1.01)                            │
+│ 3. Live Service (Benchmarks_LiveService.mq5 v1.03)                            │
 │    • Chart-Free Background Service (Navigator -> Services -> Start)           │
 │    • Startup M1 Gap Catch-Up & Real-Time CustomTicksAdd Streaming             │
-│    • Selective Whitelist, Missing-Leg Protection & 60s Zero-Recompile Reload  │
+│    • Passive Inspection, Whitelist & 15-Minute Zero-Recompile Reload Guard    │
 └───────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -95,18 +95,22 @@ $$\text{dir}_k(t) = \begin{cases} \dfrac{1}{P_k(t)}, & \text{if } w_k < 0 \\ P_k
 
 ## 3. Preset Catalog & Mode Comparison Matrices
 
-### 3.1. Built-In FX Presets (`Build_FX_Benchmark.mq5 v1.03`)
+### 3.1. Built-In FX Presets (`Build_FX_Benchmark.mq5 v1.04`)
 
 | Preset Enum | Default Symbol | Legs | Exact Weights & Bid-Side Convention | Typical Use Case |
 | :--- | :--- | :---: | :--- | :--- |
 | `FX_PRESET_USD_EW5` | `USD_EW5` | `5` | `EURUSD (-0.2 Ask)`, `GBPUSD (-0.2 Ask)`, `AUDUSD (-0.2 Ask)`, `USDJPY (+0.2 Bid)`, `USDCHF (+0.2 Bid)` | Unbiased equal-weight USD factor matching a 5-pair traded FX portfolio |
 | `FX_PRESET_USD_EW6` | `USD_EW6` | `6` | `EURUSD, GBPUSD, AUDUSD (-1/6 Ask)`, `USDJPY, USDCAD, USDCHF (+1/6 Bid)` | Broad G7 major USD factor including `USDCAD` |
 | `FX_PRESET_USD_EW7` | `USD_EW7` | `7` | `EURUSD, GBPUSD, AUDUSD, NZDUSD (-1/7 Ask)`, `USDJPY, USDCAD, USDCHF (+1/7 Bid)` | Full G8 equal-weight USD benchmark balancing commodity currencies |
-| `FX_PRESET_USD_BBDXY` | `USD_BBDXY` | `10` | `EUR (-0.30744)`, `JPY (+0.13565)`, `CAD (+0.11668)`, `MXN (+0.10418)`, `GBP (-0.09517)`, `CNH (+0.07418)`, `CHF (+0.05733)`, `AUD (-0.04631)`, `KRW (+0.03413)`, `SGD (+0.02893)` | 2026 Bloomberg BBDXY proxy re-normalized (`sum = 1.00000`) across 10 broker-available pairs |
+| `FX_PRESET_USD_BBDXY` | `USD_BBDXY` | `10` | `EUR (-0.30883)`, `JPY (+0.13626)`, `CAD (+0.11721)`, `MXN (+0.10465)`, `GBP (-0.09560)`, `CNH (+0.07000)`, `CHF (+0.05759)`, `AUD (-0.04652)`, `KRW (+0.03428)`, `SGD (+0.02906)` | 2026 Bloomberg BBDXY proxy obeying the official `7.00%` CNH cap (`sum = 1.00000`) |
 
-#### 2026 Annual Rebalance Note (`USD_BBDXY`)
+#### 2026 Annual Rebalance & 7% CNH Cap Note (`USD_BBDXY`)
 
-Per Bloomberg's *2026 Annual Rebalance of Bloomberg Currency Indices*, target weights take effect **after the close of June 30, 2026** (hence the default FX anchor `D'2026.07.01 00:00'`). The full 12-currency BBDXY includes `INR` (`3.14%`) and `TWD` (`2.50%`); excluding those two non-broker pairs leaves `94.36%` of the index, which is re-normalized to `1.00000` above. **Because Bloomberg rebalances BBDXY annually on the last business day of June, update these weights and the anchor cycle once per year after each June close.**
+Per Bloomberg's *2026 Annual Rebalance of Bloomberg Currency Indices* and *Bloomberg US Dollar Spot Index* methodology:
+
+- New target weights take effect **after the close of June 30, 2026** (matching the default FX anchor `D'2026.07.01 00:00'`).
+- `CNH` exposure is strictly **capped at `7.00%`** (`0.07000`). Excluding `INR` (`3.14%`) and `TWD` (`2.50%`), the remaining 9 broker-available currencies (`87.36%`) are re-normalized onto `93.00%` (scaling factor `0.93 / 0.8736`), maintaining an exact `1.00000` weight sum without violating the CNH ceiling.
+- **Annual Maintenance:** Because Bloomberg rebalances BBDXY once per year on the last business day of June, review and update these weights and the anchor cycle annually after each June close.
 
 ### 3.2. Built-In Equity Presets (`Build_Equity_Benchmark.mq5 v1.03`)
 
@@ -137,24 +141,24 @@ Per Bloomberg's *2026 Annual Rebalance of Bloomberg Currency Indices*, target we
 
 - **Terminal History Cap (`TERMINAL_MAXBARS`):** MT5's *Tools -> Options -> Charts -> Max bars in chart* setting limits how many M1 bars `CopyRates()` can fetch for each component leg.
   - At **`100,000` bars**, `SyncAndBuildHistory()` fetches ~`99,997` M1 bars (~3 months / ~`1,670` H1 bars / ~`70` D1 bars).
-  - **Recommended Anchor-Extraction Workflow:** Temporarily set MT5's *Max bars in chart* to **`300,000–500,000`**, restart MT5, and run `Build_FX_Benchmark` (`InpAnchorDate = D'2026.07.01 00:00'`) and `Build_Equity_Benchmark` (`InpAnchorDate = D'2026.01.01 00:00'`). Record the calibrated `BaseMultiplier` printed in the Experts log (and stored inside the `.cfg` recipe), then revert *Max bars in chart* back to `100,000` if desired to conserve chart RAM. If you later rebuild FX baskets under a `100,000`-bar limit, supply the recorded multiplier with `InpUseAnchorScaling = false` and `InpManualMultiplier = <recorded_K>`.
+  - **Recommended Anchor-Extraction Workflow:** Temporarily increase MT5's *Max bars in chart* (e.g., `200,000–500,000`), restart MT5, and build both `Build_FX_Benchmark` (`InpAnchorDate = D'2026.07.01 00:00'`) and `Build_Equity_Benchmark` (`InpAnchorDate = D'2026.01.01 00:00'`). The calibrated `BaseMultiplier` and per-leg `LegScale` factors are persisted in the `.cfg` recipes, and the constructed `H1`/`D1` bars remain on disk. You may then revert *Max bars in chart* back to `100,000` to conserve chart RAM—`Benchmarks_LiveService` preserves all `.cfg` factors during gap syncs and live ticks. *(If you later rebuild FX baskets under a `100,000`-bar limit, supply the recorded multiplier with `InpUseAnchorScaling = false` and `InpManualMultiplier = <recorded_K>`.)*
 - **Anchor Fallback Rule:** If `InpAnchorDate` precedes the earliest common component bar (`common_start`), the engine logs a notice and automatically calibrates `BaseTarget` (`100.0`) at `common_start`.
 - **Chunked Database Writes & 63-Char Description Limit:** Historical M1 bars are pushed in `50,000`-bar batches via `CustomRatesUpdate()`. `SYMBOL_DESCRIPTION` is capped safely at `63` characters so MT5 never rejects custom descriptions.
 
-### 4.3. Zero-Recompile Selective Service Protocol (`Benchmarks_LiveService.mq5 v1.01`)
+### 4.3. Zero-Recompile Selective Service Protocol (`Benchmarks_LiveService.mq5 v1.03`)
 
 1. **Recipe Persistence:** Each build script writes `<Symbol>.cfg` into `MQL5\Files\SyntheticBenchmarks\` via `SaveRecipe()`.
-2. **Three-Layer Selective Filtering:**
-   - **Recipe Switch:** `Enabled=true/false` inside the `.cfg` file (controlled by `InpEnableLiveService`).
+2. **Passive Recipe Inspection (`subscribe = false`):** Both startup scanning and periodic folder checks load `.cfg` files passively without touching Market Watch. Only benchmarks that pass all three filters subscribe their constituent legs (`EnsureCustomSymbol()` -> `SubscribeAllLegs()`):
+   - **Recipe Switch:** `Enabled=true/false` inside the `.cfg` file.
    - **Service Whitelist:** `InpActiveSymbols` (comma-separated list, e.g., `"USD_EW5,MAG7_EW"`; empty string runs all enabled recipes).
-   - **Broker Compatibility Check:** `ValidateAllLegsExist()` checks every leg on the active broker; recipes referencing unavailable symbols (such as single stocks on a broker without equities) are skipped gracefully with a warning.
-3. **Hot-Reload (`InpReloadIntervalSec`):** Every `60` seconds (configurable), `HaveRecipesChanged()` checks file modification timestamps and new `.cfg` files, automatically reloading pointer-safe engine slots (`SBenchmarkSlot`) without recompiling or restarting the Service.
+   - **Broker Compatibility Check:** `ValidateAllLegsExist()` skips any recipe referencing symbols unavailable on the active broker.
+3. **Hot-Reload (`InpReloadIntervalSec = 900`):** Startup executes an immediate full check and summary log. Thereafter, every `15` minutes (`900` seconds, configurable), `HaveRecipesChanged()` checks file modification timestamps and actionable new recipes—emitting zero log entries when nothing has changed.
 
 ---
 
 ## 5. Parameters Reference
 
-### 5.1. `Build_FX_Benchmark.mq5` (`v1.03`)
+### 5.1. `Build_FX_Benchmark.mq5` (`v1.04`)
 
 - **`InpPreset`** (*default: `FX_PRESET_USD_EW5`*): Selects `FX_PRESET_USD_EW5`, `USD_EW6`, `USD_EW7`, or `USD_BBDXY`.
 - **`InpCustomSymbolName`** (*default: `""`*): Optional custom name override (empty uses preset name).
@@ -188,12 +192,12 @@ Per Bloomberg's *2026 Annual Rebalance of Bloomberg Currency Indices*, target we
 - **`InpEnableLiveService`** (*default: `true`*): Registers symbol for live streaming.
 - **`InpOpenChart`** (*default: `true`*): Opens chart automatically on completion (`PERIOD_CURRENT`).
 
-### 5.3. `Benchmarks_LiveService.mq5` (`v1.01`)
+### 5.3. `Benchmarks_LiveService.mq5` (`v1.03`)
 
 - **`InpActiveSymbols`** (*default: `""`*): Comma-separated whitelist of symbol names to stream (empty = all enabled valid recipes).
 - **`InpStartupGapDays`** (*default: `14`*): Fallback catch-up days if no prior M1 bar exists on the custom symbol.
 - **`InpPollIntervalMs`** (*default: `100`*, *clamped `25–5000`*): Background tick polling interval in milliseconds.
-- **`InpReloadIntervalSec`** (*default: `60`*, *`0` = startup only*): Interval in seconds to scan `SyntheticBenchmarks\` for new or edited recipes.
+- **`InpReloadIntervalSec`** (*default: `900`*, *`0` = startup only*): Interval in seconds (`900` = 15 minutes) to scan `SyntheticBenchmarks\` for actionable new or edited recipes.
 
 ---
 
@@ -216,7 +220,7 @@ Per Bloomberg's *2026 Annual Rebalance of Bloomberg Currency Indices*, target we
 ### 6.4. Workflow 4: Selective Multi-Broker Service Deployment
 
 - Keep `Benchmarks_LiveService` running on Broker 1 (`InpActiveSymbols = ""` streams FX + Equities).
-- On Broker 2 (FX/Indices only), run `Benchmarks_LiveService` either with `InpActiveSymbols = "USD_EW5"` or let `ValidateAllLegsExist()` automatically skip stock recipes while streaming FX benchmarks uninterrupted.
+- On Broker 2 (FX/Indices only), run `Benchmarks_LiveService` either with `InpActiveSymbols = "USD_EW5"` or let `ValidateAllLegsExist()` automatically skip stock recipes while streaming FX benchmarks uninterrupted without cluttering Market Watch.
 
 ### Risk & Validation Disclaimer
 
