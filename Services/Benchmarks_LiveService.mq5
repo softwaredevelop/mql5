@@ -4,7 +4,7 @@
 //+------------------------------------------------------------------+
 #property service
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "1.01" // Pointer-Safe Slot Management & Single-Pass Recipe Loading
+#property version     "1.02" // Passive Recipe Inspection (Never Subscribes Disabled/Filtered Legs to Market Watch)
 #property description "Dynamically loads enabled recipes from MQL5\\Files\\SyntheticBenchmarks\\ and streams live ticks."
 
 #include <MyIncludes\SyntheticBenchmark_Engine.mqh>
@@ -52,7 +52,7 @@ void ClearSlots(void)
 bool IsSymbolAllowedByFilter(const string symbol_name, const string &whitelist[], const int wl_count)
   {
    if(wl_count <= 0)
-      return true; // Empty whitelist -> allow all enabled recipes
+      return true;
 
    for(int i = 0; i < wl_count; i++)
      {
@@ -95,7 +95,8 @@ void LoadAndSyncAllRecipes(const string &whitelist[], const int wl_count)
       if(CheckPointer(eng) == POINTER_INVALID || eng == NULL)
          continue;
 
-      if(!eng.LoadRecipe(files[i]))
+      // Passive load (subscribe = false) so disabled/filtered recipes never touch Market Watch
+      if(!eng.LoadRecipe(files[i], false))
         {
          PrintFormat("Benchmarks_LiveService Warning: Skipping invalid or missing-leg recipe '%s'.", files[i]);
          delete eng;
@@ -124,13 +125,13 @@ void LoadAndSyncAllRecipes(const string &whitelist[], const int wl_count)
          continue;
         }
 
+      // Now that the recipe is verified & active, EnsureCustomSymbol subscribes its legs & symbol
       if(!eng.EnsureCustomSymbol())
         {
          delete eng;
          continue;
         }
 
-      // Catch up any M1 gap since last stored bar
       datetime last_bar  = (datetime)SeriesInfoInteger(sym, PERIOD_M1, SERIES_LASTBAR_DATE);
       datetime gap_start = (last_bar > 0) ? (last_bar - 3600) : (end_time - (datetime)InpStartupGapDays * 86400);
       if(end_time > gap_start)
@@ -183,7 +184,7 @@ bool HaveRecipesChanged(void)
       if(!found_in_slots)
         {
          CSyntheticBenchmarkEngine check;
-         if(check.LoadRecipe(found_file) && check.IsLiveEnabled())
+         if(check.LoadRecipe(found_file, false) && check.IsLiveEnabled())
             changed = true;
         }
      }
