@@ -3,8 +3,8 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "2.00" // Enterprise UI Edition: 4-Corner Geometry, Group Title Header, 1-Row Widget Mode & Shields
-#property description "Multi-Asset FX Beta & FX Alpha Comparative Scanner against Equal-Weighted G8 USD Index."
+#property version     "3.00" // Dual Benchmark Source: Custom/Synthetic Symbol (e.g. USD_EW5) or Built-In EW7
+#property description "Multi-Asset FX Beta & FX Alpha Comparative Scanner against Custom/Synthetic USD Benchmark or EW7."
 #property description "Supports 4-Corner Anchoring, Group Title Header, Single-Row Active Chart Mode & 1-Click Switching."
 
 #property indicator_chart_window
@@ -40,73 +40,74 @@ enum ENUM_FXD_CORNER
 
 //--- Input Parameters ---
 input group "=== Asset Selection & Timeframe Settings ==="
-input string                InpSymbols        = "EURUSD,GBPUSD,AUDUSD,NZDUSD,USDJPY,USDCHF,USDCAD"; // Symbols (CSV; Empty & Max=1 -> Active Chart Widget)
-input int                   InpMaxSymbols     = 15;                  // Maximum Displayed Rows (1 = Widget Mode if CSV Empty)
-input ENUM_TIMEFRAMES       InpTimeframe      = PERIOD_CURRENT;      // Calculation Timeframe (Current or HTF)
-input ENUM_FX_DASH_EVAL_BAR InpEvalBar        = DASH_BAR_LIVE;       // Evaluated Bar (Live vs Closed)
-input int                   InpRefreshSeconds = 2;                   // Background Timer Fallback (Seconds)
-input int                   InpInstanceID     = 1;                   // Unique Dashboard Instance ID
+input string                InpSymbols         = "EURUSD,GBPUSD,AUDUSD,NZDUSD,USDJPY,USDCHF,USDCAD"; // Symbols (CSV; Empty & Max=1 -> Widget)
+input int                   InpMaxSymbols      = 15;                     // Maximum Displayed Rows (1 = Widget Mode if CSV Empty)
+input ENUM_TIMEFRAMES       InpTimeframe       = PERIOD_CURRENT;         // Calculation Timeframe (Current or HTF)
+input ENUM_FX_DASH_EVAL_BAR InpEvalBar         = DASH_BAR_LIVE;          // Evaluated Bar (Live vs Closed)
+input int                   InpRefreshSeconds  = 2;                      // Background Timer Fallback (Seconds)
+input int                   InpInstanceID      = 1;                      // Unique Dashboard Instance ID
+
+input group "=== Benchmark Source Settings ==="
+input ENUM_FX_BENCH_SOURCE  InpBenchSource     = FX_BENCH_CUSTOM_SYMBOL; // Benchmark Source (Custom Symbol / EW7 Basket)
+input string                InpBenchmarkSymbol = "USD_EW5";              // Custom/Synthetic Benchmark Symbol Name
 
 input group "=== FX Beta Settings ==="
-input int                   InpBetaPeriod     = 20;                  // Rolling Beta Lookback Period (Min: 3)
-input ENUM_FX_ORIENT_MODE   InpOrientMode     = FX_ORIENT_ALIGNED;   // Beta Orientation (Auto-Aligned / Raw)
-input double                InpHighBetaLvl    = 1.00;                // High-Beta Threshold (>= 1.00)
-input double                InpLowBetaLvl     = 0.25;                // Neutral/Decoupled Beta Threshold (< 0.25)
+input int                   InpBetaPeriod      = 20;                     // Rolling Beta Lookback Period (Min: 3)
+input ENUM_FX_ORIENT_MODE   InpOrientMode      = FX_ORIENT_ALIGNED;      // Beta Orientation (Auto-Aligned / Raw)
+input double                InpHighBetaLvl     = 1.00;                   // High-Beta Threshold (>= 1.00)
+input double                InpLowBetaLvl      = 0.25;                   // Neutral/Decoupled Beta Threshold (< 0.25)
 
 input group "=== FX Alpha Settings ==="
-input int                   InpAlphaPeriod    = 20;                  // Rolling Alpha Lookback Period (Min: 4)
-input ENUM_ALPHA_DIR_MODE   InpDirMode        = ALPHA_DIR_CHART;     // Alpha Direction (Chart / Non-USD vs USD)
-input ENUM_ALPHA_SCALE_MODE InpScaleMode      = ALPHA_SCALE_CUM_PCT; // Alpha Scale (Cum% / bps per bar / t-Stat IR)
-input double                InpHighAlphaLvl   = 0.25;                // Strong Alpha Threshold (e.g. 0.25% or 2.0 tStat)
-input double                InpLowAlphaLvl    = 0.05;                // Noise Dead-Zone Threshold (e.g. 0.05% or 0.5 tStat)
+input int                   InpAlphaPeriod     = 20;                     // Rolling Alpha Lookback Period (Min: 4)
+input ENUM_ALPHA_DIR_MODE   InpDirMode         = ALPHA_DIR_CHART;        // Alpha Direction (Chart / Non-USD vs USD)
+input ENUM_ALPHA_SCALE_MODE InpScaleMode       = ALPHA_SCALE_CUM_PCT;    // Alpha Scale (Cum% / bps per bar / t-Stat IR)
+input double                InpHighAlphaLvl    = 0.25;                   // Strong Alpha Threshold (e.g. 0.25% or 2.0 tStat)
+input double                InpLowAlphaLvl     = 0.05;                   // Noise Dead-Zone Threshold (e.g. 0.05% or 0.5 tStat)
 
-//+------------------------------------------------------------------+
-//|                                                                  |
-//+------------------------------------------------------------------+
-input group "=== Forex Basket Symbols (7-Pair Equal-Weighted USD) ==="
-input string                InpSymbolPrefix   = "";                  // Broker Symbol Prefix (e.g. "FX:")
-input string                InpSymbolSuffix   = "";                  // Broker Symbol Suffix (e.g. ".m", ".raw")
-input string                InpSymEURUSD      = "EURUSD";            // EUR/USD Base Name
-input string                InpSymGBPUSD      = "GBPUSD";            // GBP/USD Base Name
-input string                InpSymAUDUSD      = "AUDUSD";            // AUD/USD Base Name
-input string                InpSymNZDUSD      = "NZDUSD";            // NZD/USD Base Name
-input string                InpSymUSDJPY      = "USDJPY";            // USD/JPY Base Name
-input string                InpSymUSDCHF      = "USDCHF";            // USD/CHF Base Name
-input string                InpSymUSDCAD      = "USDCAD";            // USD/CAD Base Name
+input group "=== Built-In EW7 & Target Symbol Affix Settings ==="
+input string                InpSymbolPrefix    = "";                     // Broker Symbol Prefix (Applied to CSV Targets / EW7)
+input string                InpSymbolSuffix    = "";                     // Broker Symbol Suffix (Applied to CSV Targets / EW7)
+input string                InpSymEURUSD       = "EURUSD";               // EW7 EUR/USD Base Name (Only if EW7_INTERNAL)
+input string                InpSymGBPUSD       = "GBPUSD";               // EW7 GBP/USD Base Name (Only if EW7_INTERNAL)
+input string                InpSymAUDUSD       = "AUDUSD";               // EW7 AUD/USD Base Name (Only if EW7_INTERNAL)
+input string                InpSymNZDUSD       = "NZDUSD";               // EW7 NZD/USD Base Name (Only if EW7_INTERNAL)
+input string                InpSymUSDJPY       = "USDJPY";               // EW7 USD/JPY Base Name (Only if EW7_INTERNAL)
+input string                InpSymUSDCHF       = "USDCHF";               // EW7 USD/CHF Base Name (Only if EW7_INTERNAL)
+input string                InpSymUSDCAD       = "USDCAD";               // EW7 USD/CAD Base Name (Only if EW7_INTERNAL)
 
 //+------------------------------------------------------------------+
 //|                                                                  |
 //+------------------------------------------------------------------+
 input group "=== Placement, Group Header & Sizing (Pixels) ==="
-input ENUM_FXD_CORNER       InpAnchorCorner   = FXD_TOP_LEFT;        // Dashboard Anchor Corner
-input int                   InpTableX         = 20;                  // Horizontal Offset (From Corner)
-input int                   InpTableY         = 50;                  // Vertical Offset (From Corner)
-input int                   InpColSymWidth    = 110;                 // Symbol Column Width (Pixels)
-input int                   InpColBetaWidth   = 90;                  // FX Beta Column Width (Pixels)
-input int                   InpColAlphaWidth  = 110;                 // FX Alpha Column Width (Pixels)
-input int                   InpRowHeight      = 22;                  // Row Height (Pixels)
-input int                   InpGap            = 2;                   // Gap Between Cells (Pixels)
-input int                   InpFontSize       = 9;                   // UI Font Size
-input bool                  InpShowTitleHeader= false;               // Display Optional Group Header Bar Above Table
-input string                InpTitleText      = "FX Majors";         // Group Header Bar Title
+input ENUM_FXD_CORNER       InpAnchorCorner    = FXD_TOP_LEFT;           // Dashboard Anchor Corner
+input int                   InpTableX          = 20;                     // Horizontal Offset (From Corner)
+input int                   InpTableY          = 50;                     // Vertical Offset (From Corner)
+input int                   InpColSymWidth     = 110;                    // Symbol Column Width (Pixels)
+input int                   InpColBetaWidth    = 90;                     // FX Beta Column Width (Pixels)
+input int                   InpColAlphaWidth   = 110;                    // FX Alpha Column Width (Pixels)
+input int                   InpRowHeight       = 22;                     // Row Height (Pixels)
+input int                   InpGap             = 2;                      // Gap Between Cells (Pixels)
+input int                   InpFontSize        = 9;                      // UI Font Size
+input bool                  InpShowTitleHeader = false;                  // Display Optional Group Header Bar Above Table
+input string                InpTitleText       = "FX Majors";            // Group Header Bar Title
 
 input group "=== Visual Theme Colors ==="
-input color                 InpTitleBG        = clrMidnightBlue;     // Group Header Background Color
-input color                 InpTitleTextCol   = clrWhite;            // Group Header Text Color
-input color                 InpHeaderBG       = clrDarkSlateGray;    // Column Header Background Color
-input color                 InpHeaderText     = clrWhite;            // Column Header Text Color
-input color                 InpActiveSymBG    = clrSteelBlue;        // Active Chart Symbol Background
-input color                 InpActiveSymText  = clrWhite;            // Active Chart Symbol Text
-input color                 InpSymBG          = clrLightGray;        // Inactive Symbol Background
-input color                 InpSymText        = clrBlack;            // Inactive Symbol Text
-input color                 InpColorNeutralBG = clrWhite;            // Neutral Zone Background Color
-input color                 InpColorNeutralTx = clrDarkGray;         // Neutral Zone Text Color
-input color                 InpColorPosNorm   = clrMediumSeaGreen;   // Moderate Positive Background Color
-input color                 InpColorPosHigh   = clrDodgerBlue;       // Strong Positive Background Color
-input color                 InpColorNegNorm   = clrCoral;            // Moderate Negative Background Color
-input color                 InpColorNegHigh   = clrCrimson;          // Strong Negative Background Color
+input color                 InpTitleBG         = clrMidnightBlue;        // Group Header Background Color
+input color                 InpTitleTextCol    = clrWhite;               // Group Header Text Color
+input color                 InpHeaderBG        = clrDarkSlateGray;       // Column Header Background Color
+input color                 InpHeaderText      = clrWhite;               // Column Header Text Color
+input color                 InpActiveSymBG     = clrSteelBlue;           // Active Chart Symbol Background
+input color                 InpActiveSymText   = clrWhite;               // Active Chart Symbol Text
+input color                 InpSymBG           = clrLightGray;           // Inactive Symbol Background
+input color                 InpSymText         = clrBlack;               // Inactive Symbol Text
+input color                 InpColorNeutralBG  = clrWhiteSmoke;               // Neutral Zone Background Color
+input color                 InpColorNeutralTx  = clrDarkGray;            // Neutral Zone Text Color
+input color                 InpColorPosNorm    = clrMediumSeaGreen;      // Moderate Positive Background Color
+input color                 InpColorPosHigh    = clrDodgerBlue;          // Strong Positive Background Color
+input color                 InpColorNegNorm    = clrCoral;               // Moderate Negative Background Color
+input color                 InpColorNegHigh    = clrCrimson;             // Strong Negative Background Color
 
-//--- Shared Single-Pass USD Index Engine ---
+//--- Shared Single-Pass EW7 USD Index Engine (Used when InpBenchSource = FX_BENCH_EW7_INTERNAL) ---
 CUSDIndexCalculator g_usd_bench;
 
 //--- Persistent Working Buffers (Chronological, Zero Heap Churn) ---
@@ -114,6 +115,7 @@ string   g_symbols[];
 int      g_symbols_total  = 0;
 int      g_last_mw_total  = -1;
 string   g_active_sym     = "";
+string   g_bench_symbol   = "";
 datetime g_bench_time[];
 double   g_bench_idx[];
 double   g_bench_col[];
@@ -121,6 +123,7 @@ double   g_bench_ret[];
 double   g_sym_closes[];
 double   g_sym_ret[];
 int      g_bench_count    = 0;
+int      g_min_req_bars   = 30;
 int      g_lookback_bars  = 250;
 
 //--- Dashboard State ---
@@ -193,7 +196,6 @@ void ParseSymbols(void)
    else
       if(max_rows == 1)
         {
-         // Single-Row Widget Mode: Lock automatically to active chart symbol
          ArrayResize(g_symbols, 1);
          g_symbols[0]    = _Symbol;
          g_symbols_total = 1;
@@ -276,41 +278,78 @@ double ResolveAlphaSign(const string symbol)
   }
 
 //+------------------------------------------------------------------+
-//| Compute Shared Equal-Weighted USD Index Once per Render Cycle    |
+//| Compute Shared Benchmark Once per Render Cycle (Custom or EW7)   |
 //+------------------------------------------------------------------+
-bool PrepareUSDBenchmark(void)
+bool PrepareBenchmark(void)
   {
-   for(int s = 0; s < USD_BASKET_SIZE; s++)
+   if(InpBenchSource == FX_BENCH_CUSTOM_SYMBOL)
      {
-      if(!CDataSync::EnsureHTFDataReady(g_usd_bench.GetSymbol(s), g_calc_timeframe, g_lookback_bars))
+      if(!CDataSync::EnsureHTFDataReady(g_bench_symbol, g_calc_timeframe, g_min_req_bars))
+         return false;
+
+      int avail = iBars(g_bench_symbol, g_calc_timeframe);
+      if(avail < g_min_req_bars)
+         return false;
+
+      g_bench_count = MathMin(avail, g_lookback_bars);
+
+      if(ArraySize(g_bench_time) != g_bench_count)
+        {
+         ArrayResize(g_bench_time, g_bench_count, 512);
+         ArrayResize(g_bench_idx,  g_bench_count, 512);
+         ArrayResize(g_bench_ret,  g_bench_count, 512);
+
+         ArraySetAsSeries(g_bench_time, false);
+         ArraySetAsSeries(g_bench_idx,  false);
+         ArraySetAsSeries(g_bench_ret,  false);
+        }
+
+      MqlRates bench_rates[];
+      ArraySetAsSeries(bench_rates, false);
+      if(CopyRates(g_bench_symbol, g_calc_timeframe, 0, g_bench_count, bench_rates) != g_bench_count)
+         return false;
+      ArraySetAsSeries(bench_rates, false);
+
+      for(int i = 0; i < g_bench_count; i++)
+        {
+         g_bench_time[i] = bench_rates[i].time;
+         g_bench_idx[i]  = bench_rates[i].close;
+        }
+     }
+   else
+     {
+      for(int s = 0; s < USD_BASKET_SIZE; s++)
+        {
+         if(!CDataSync::EnsureHTFDataReady(g_usd_bench.GetSymbol(s), g_calc_timeframe, g_min_req_bars))
+            return false;
+        }
+
+      string ref_sym = g_usd_bench.GetSymbol(0);
+      int avail = iBars(ref_sym, g_calc_timeframe);
+      if(avail < g_min_req_bars)
+         return false;
+
+      g_bench_count = MathMin(avail, g_lookback_bars);
+
+      if(ArraySize(g_bench_time) != g_bench_count)
+        {
+         ArrayResize(g_bench_time, g_bench_count, 512);
+         ArrayResize(g_bench_idx,  g_bench_count, 512);
+         ArrayResize(g_bench_col,  g_bench_count, 512);
+         ArrayResize(g_bench_ret,  g_bench_count, 512);
+
+         ArraySetAsSeries(g_bench_time, false);
+         ArraySetAsSeries(g_bench_idx,  false);
+         ArraySetAsSeries(g_bench_col,  false);
+         ArraySetAsSeries(g_bench_ret,  false);
+        }
+
+      if(CopyTime(ref_sym, g_calc_timeframe, 0, g_bench_count, g_bench_time) != g_bench_count)
+         return false;
+
+      if(!g_usd_bench.Calculate(g_calc_timeframe, g_bench_count, 0, g_bench_time, g_bench_idx, g_bench_col))
          return false;
      }
-
-   string ref_sym = g_usd_bench.GetSymbol(0);
-   int avail = iBars(ref_sym, g_calc_timeframe);
-   if(avail < g_lookback_bars)
-      return false;
-
-   g_bench_count = g_lookback_bars;
-
-   if(ArraySize(g_bench_time) != g_bench_count)
-     {
-      ArrayResize(g_bench_time, g_bench_count, 512);
-      ArrayResize(g_bench_idx,  g_bench_count, 512);
-      ArrayResize(g_bench_col,  g_bench_count, 512);
-      ArrayResize(g_bench_ret,  g_bench_count, 512);
-
-      ArraySetAsSeries(g_bench_time, false);
-      ArraySetAsSeries(g_bench_idx,  false);
-      ArraySetAsSeries(g_bench_col,  false);
-      ArraySetAsSeries(g_bench_ret,  false);
-     }
-
-   if(CopyTime(ref_sym, g_calc_timeframe, 0, g_bench_count, g_bench_time) != g_bench_count)
-      return false;
-
-   if(!g_usd_bench.Calculate(g_calc_timeframe, g_bench_count, 0, g_bench_time, g_bench_idx, g_bench_col))
-      return false;
 
    g_bench_ret[0] = EMPTY_VALUE;
    for(int i = 1; i < g_bench_count; i++)
@@ -333,7 +372,7 @@ void ComputeSymbolBetaAlpha(const string symbol, double &out_beta, double &out_a
    out_alpha = EMPTY_VALUE;
 
    int max_p  = MathMax(InpBetaPeriod, InpAlphaPeriod);
-   int needed = max_p + 10;
+   int needed = max_p + 5;
 
    if(!CDataSync::EnsureHTFDataReady(symbol, g_calc_timeframe, needed))
       return;
@@ -644,9 +683,9 @@ void RenderDashboard(void)
    bool is_bottom = (InpAnchorCorner == FXD_BOTTOM_LEFT || InpAnchorCorner == FXD_BOTTOM_RIGHT);
    bool is_right  = (InpAnchorCorner == FXD_TOP_RIGHT   || InpAnchorCorner == FXD_BOTTOM_RIGHT);
 
-   int x_sym   = is_right ? (InpTableX + total_w)                              : InpTableX;
-   int x_beta  = is_right ? (InpTableX + col_w_alpha + gap + col_w_beta)       : (InpTableX + col_w_sym + gap);
-   int x_alpha = is_right ? (InpTableX + col_w_alpha)                          : (InpTableX + col_w_sym + col_w_beta + 2 * gap);
+   int x_sym   = is_right ? (InpTableX + total_w)                        : InpTableX;
+   int x_beta  = is_right ? (InpTableX + col_w_alpha + gap + col_w_beta) : (InpTableX + col_w_sym + gap);
+   int x_alpha = is_right ? (InpTableX + col_w_alpha)                    : (InpTableX + col_w_sym + col_w_beta + 2 * gap);
 
    int title_y   = 0;
    int col_hdr_y = 0;
@@ -676,15 +715,15 @@ void RenderDashboard(void)
 // 2. Static Column Header Row
    string tf_str    = StringSubstr(EnumToString(g_calc_timeframe), 7);
    string bar_tag   = (InpEvalBar == DASH_BAR_CLOSED) ? " [C]" : "";
-   string alpha_hdr = (InpScaleMode == ALPHA_SCALE_CUM_PCT) ? "Alpha (%)" :
+   string alpha_hdr = (InpScaleMode == ALPHA_SCALE_CUM_PCT) ? "FX Alpha (%)" :
                       ((InpScaleMode == ALPHA_SCALE_BPS_BAR) ? "Alpha (bps)" : "Alpha (tStat)");
 
    UpsertCell("H_Sym",   "Symbol (" + tf_str + ")" + bar_tag, x_sym,   col_hdr_y, col_w_sym,   row_h, InpHeaderBG, InpHeaderText);
    UpsertCell("H_Beta",  StringFormat("FX Beta (%d)", InpBetaPeriod), x_beta, col_hdr_y, col_w_beta, row_h, InpHeaderBG, InpHeaderText);
    UpsertCell("H_Alpha", alpha_hdr,                           x_alpha, col_hdr_y, col_w_alpha, row_h, InpHeaderBG, InpHeaderText);
 
-// 3. Compute Shared EW-USD Benchmark Once for All Rows
-   bool bench_ready = PrepareUSDBenchmark();
+// 3. Compute Shared Benchmark Once for All Rows
+   bool bench_ready = PrepareBenchmark();
 
 // 4. Render Each Asset Row
    for(int r = 0; r < g_symbols_total; r++)
@@ -697,7 +736,6 @@ void RenderDashboard(void)
       color s_bg      = is_active ? InpActiveSymBG   : InpSymBG;
       color s_tx      = is_active ? InpActiveSymText : InpSymText;
 
-      // Clickable Symbol Switcher Button (Prefix *_SymBtn_* per §15.5)
       UpsertCell("_SymBtn_" + sym, sym, x_sym, row_y, col_w_sym, row_h, s_bg, s_tx);
 
       double beta_val  = EMPTY_VALUE;
@@ -739,7 +777,8 @@ int OnInit()
       return INIT_PARAMETERS_INCORRECT;
      }
 
-   g_lookback_bars = MathMax(MathMax(InpBetaPeriod, InpAlphaPeriod) + 60, 250);
+   g_min_req_bars  = MathMax(InpBetaPeriod, InpAlphaPeriod) + 5;
+   g_lookback_bars = MathMax(g_min_req_bars + 40, 250);
 
 // 3. Deterministic Multi-Instance Object Namespace
    g_prefix = StringFormat("FAD_%I64d_%s_%d_",
@@ -749,20 +788,39 @@ int OnInit()
 
    ObjectsDeleteAll(0, g_prefix);
 
-// 4. Initialize Shared 7-Pair Equal-Weighted USD Index Benchmark
-   string s0 = InpSymbolPrefix + InpSymEURUSD + InpSymbolSuffix;
-   string s1 = InpSymbolPrefix + InpSymGBPUSD + InpSymbolSuffix;
-   string s2 = InpSymbolPrefix + InpSymAUDUSD + InpSymbolSuffix;
-   string s3 = InpSymbolPrefix + InpSymNZDUSD + InpSymbolSuffix;
-   string s4 = InpSymbolPrefix + InpSymUSDJPY + InpSymbolSuffix;
-   string s5 = InpSymbolPrefix + InpSymUSDCHF + InpSymbolSuffix;
-   string s6 = InpSymbolPrefix + InpSymUSDCAD + InpSymbolSuffix;
-
-   if(!g_usd_bench.Init(s0, s1, s2, s3, s4, s5, s6,
-                        USDX_MODE_INDEX_100, USDX_COLOR_SINGLE, g_lookback_bars))
+// 4. Initialize Benchmark Source (Custom/Synthetic Symbol or Built-In EW7)
+   string bench_label = "EW7-USD";
+   if(InpBenchSource == FX_BENCH_CUSTOM_SYMBOL)
      {
-      Print("Critical Error: Failed to initialize Shared EW-USD Benchmark for Dashboard.");
-      return INIT_PARAMETERS_INCORRECT;
+      g_bench_symbol = InpBenchmarkSymbol;
+      StringTrimLeft(g_bench_symbol);
+      StringTrimRight(g_bench_symbol);
+
+      if(g_bench_symbol == "" || !SymbolInfoInteger(g_bench_symbol, SYMBOL_EXIST))
+        {
+         PrintFormat("Critical Error: Benchmark symbol '%s' does not exist on broker/Market Watch.", g_bench_symbol);
+         return INIT_PARAMETERS_INCORRECT;
+        }
+      SymbolSelect(g_bench_symbol, true);
+      bench_label = g_bench_symbol;
+     }
+   else
+     {
+      g_bench_symbol = "";
+      string s0 = InpSymbolPrefix + InpSymEURUSD + InpSymbolSuffix;
+      string s1 = InpSymbolPrefix + InpSymGBPUSD + InpSymbolSuffix;
+      string s2 = InpSymbolPrefix + InpSymAUDUSD + InpSymbolSuffix;
+      string s3 = InpSymbolPrefix + InpSymNZDUSD + InpSymbolSuffix;
+      string s4 = InpSymbolPrefix + InpSymUSDJPY + InpSymbolSuffix;
+      string s5 = InpSymbolPrefix + InpSymUSDCHF + InpSymbolSuffix;
+      string s6 = InpSymbolPrefix + InpSymUSDCAD + InpSymbolSuffix;
+
+      if(!g_usd_bench.Init(s0, s1, s2, s3, s4, s5, s6,
+                           USDX_MODE_INDEX_100, USDX_COLOR_SINGLE, g_lookback_bars))
+        {
+         Print("Critical Error: Failed to initialize Shared EW-USD Benchmark for Dashboard.");
+         return INIT_PARAMETERS_INCORRECT;
+        }
      }
 
 // 5. Parse Target Symbols & Render Initial Dashboard
@@ -773,7 +831,9 @@ int OnInit()
       return INIT_PARAMETERS_INCORRECT;
      }
 
-   IndicatorSetString(INDICATOR_SHORTNAME, StringFormat("FX Beta/Alpha Dashboard (%s | ID:%d)", EnumToString(g_calc_timeframe), InpInstanceID));
+   IndicatorSetString(INDICATOR_SHORTNAME,
+                      StringFormat("FX Beta/Alpha Dash (%s | %s | ID:%d)",
+                                   bench_label, EnumToString(g_calc_timeframe), InpInstanceID));
 
    RenderDashboard();
    EventSetTimer(MathMax(1, InpRefreshSeconds));
