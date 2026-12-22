@@ -1,114 +1,126 @@
-# FX Beta & Alpha Dashboard Pro (v2.00)
+# FX Beta/Alpha Dashboard Pro (v3.00)
 
-## Institutional 4-Corner Multi-Asset FX Beta & Alpha Comparative Scanner & Widget
+## Institutional Multi-Asset FX Beta & FX Alpha Comparative Scanner Against Custom/Synthetic Benchmarks or EW7 USD Index
 
-**Enterprise UI Edition — Single-Pass EW-USD Benchmark, Group Title Headers, 1-Row Widget Mode & DirectX Shields for MetaTrader 5*
+**Enterprise Apex Edition — Single-Pass Benchmark Engine, 4-Corner UI Geometry, DirectX Anti-Bleed Shields & 1-Row Widget Mode*
 
 ---
 
-## 1. Executive Summary & Clean-Slate Architecture
+## 1. Executive Summary & Architecture Overview
 
-**FX Beta & Alpha Dashboard Pro (v2.00)** is the unified multi-asset comparative scanner and on-chart telemetry HUD for Forex pairs evaluated against the **Equal-Weighted 7-Pair G8 USD Index**.
+**FX Beta/Alpha Dashboard Pro (v3.00)** is a real-time multi-symbol quantitative scanner for MetaTrader 5 that evaluates rolling **FX Beta** and **FX Alpha** side-by-side across your FX watchlist in a single chart-anchored table.
 
-Upgraded in **v2.00** to unify our Dashboard and Widget standards into a single maintainable codebase, it preserves the **Single-Pass EW-USD Benchmark Architecture** (computing the 7-pair USD basket strictly once per cycle) while adding **4-corner anchoring**, an optional **Group Title Header Bar** (`InpShowTitleHeader`) for separating asset groups across independent panels, full **column/row sizing controls**, seamless border-matched flat buttons (`OBJPROP_BORDER_COLOR = bg_color`) shielded against DirectX bleed, and **Single-Row Active Chart Widget Mode** when `InpMaxSymbols = 1` with an empty `InpSymbols` field:
+Rather than instantiating redundant per-row benchmark calculators, the dashboard computes the benchmark return series **once per render cycle** (`PrepareBenchmark()`), then aligns every target pair onto the shared chronological time grid via a Two-Pointer sweep and evaluates exact two-pass centered Beta and OLS Alpha (`ComputeSymbolBetaAlpha()`). It supports both **Custom/Synthetic benchmark symbols** (`USD_EW5`, `USD_EW7`, `USD_BBDXY`, `DXY`, `USDOLLAR`) and the built-in 7-pair **Equal-Weighted G8 USD Index** (`CUSDIndexCalculator`).
 
 ```text
-┌────────────────────────────────────────────────────────────────────────┐
-│           FX BETA & ALPHA DASHBOARD PRO ARCHITECTURAL OVERVIEW         │
-├────────────────────────────────────────────────────────────────────────┤
-│ 1. Dual Mode (Dash / Widget)  • InpMaxSymbols > 1: Multi-Asset Scanner │
-│                               • InpMaxSymbols = 1 & Empty CSV: Active  │
-│                                 Chart Symbol Widget (_Symbol lock)     │
-├────────────────────────────────────────────────────────────────────────┤
-│ 2. Single-Pass EW-USD Engine  • Computes CUSDIndexCalculator once per  │
-│    (Zero Basket Redundancy)     cycle across all M dashboard rows      │
-├────────────────────────────────────────────────────────────────────────┤
-│ 3. Optional Group Title Bar   • Full-width TitleHeader above Column    │
-│    & Multi-Instance ID          Headers; isolated via FAD_<Chart>_<TF> │
-├────────────────────────────────────────────────────────────────────────┤
-│ 4. 4-Corner Exact Geometry    • Supports Top-Left, Bottom-Left,        │
-│    & Full Sizing Controls       Top-Right & Bottom-Right + Width/Height│
-├────────────────────────────────────────────────────────────────────────┤
-│ 5. Seamless DirectX Shields   • OBJ_RECTANGLE_LABEL (Z=99) behind      │
-│    & 1-Click Chart Switching    BORDER_FLAT OBJ_BUTTON (Z=100)         │
-└────────────────────────────────────────────────────────────────────────┘
+┌───────────────────────────────────────────────────────────────────────────────┐
+│              FX BETA/ALPHA DASHBOARD PRO (v3.00) ARCHITECTURE                 │
+├───────────────────────────────────────────────────────────────────────────────┤
+│ 1. Dual Benchmark Source    • FX_BENCH_CUSTOM_SYMBOL (e.g. USD_EW5, BBDXY)    │
+│    (Single-Pass Shared Grid)• FX_BENCH_EW7_INTERNAL (7-Pair G8 USD Basket)    │
+├───────────────────────────────────────────────────────────────────────────────┤
+│ 2. Parallel Row Scanner     • Two-Pointer Timestamp Alignment per Symbol      │
+│                             • Exact 2-Pass Centered Beta & Alpha (Cum/bps/t)  │
+├───────────────────────────────────────────────────────────────────────────────┤
+│ 3. 4-Corner UI & Widget     • 4-Corner Anchoring + Optional Group TitleHeader │
+│                             • Auto 1-Row Active Chart Widget (Max=1, CSV="")  │
+├───────────────────────────────────────────────────────────────────────────────┤
+│ 4. DirectX Anti-Bleed Grid  • Z-Order 99 Solid Shield + Z-Order 100 Flat Btn  │
+│                             • Dual-Layer 1-Click Chart Switching (_SymBtn_)   │
+├───────────────────────────────────────────────────────────────────────────────┤
+│ 5. Throttled Sync Engine    • >= 250 ms Live Tick Throttle + OnTimer Fallback │
+│                             • D1 Custom Symbol Depth Guard (g_min_req_bars)   │
+└───────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## 2. Mathematical Foundations & 4-Corner Coordinate Geometry
+## 2. Mathematical Foundations: Shared Benchmark & Parallel Row Math
 
 ```text
-   SINGLE-PASS SHARED EW-USD BENCHMARK (Computed 1x per Cycle)
-   ──> g_bench_time[], g_bench_ret[]
-                  │
-                  ▼ (For each Row Symbol r = 0 .. M-1)
-   CopyRates(sym[r]) ──> Two-Pointer Timestamp Sweep ──> g_sym_ret[]
-                  │
-                  ▼
-   2-Pass Centered Moments over [eval_idx - N + 1 .. eval_idx]
-   ├── Beta  = (Sxy / Sxx) * ResolveBetaSign(sym[r])
-   └── Alpha = FormatAlpha(mean_Y - beta_raw * mean_X) * ResolveAlphaSign(sym[r])
+   SHARED BENCHMARK SERIES (Custom Symbol or EW7 USD)
+   g_bench_time[0..M-1], g_bench_ret[1..M-1] = ln(B[t] / B[t-1])
+                                 │
+        ┌────────────────────────┴────────────────────────┐
+        ▼ (For Each Target Symbol Row r = 0..R-1)         ▼
+   CopyRates(sym, TF) ──> Two-Pointer Carry-Forward onto g_bench_time[]
+                                 │
+                                 ▼
+   Target Log-Return: g_sym_ret[i] = ln(Close[i] / Close[i-1])
+                                 │
+        ┌────────────────────────┴────────────────────────┐
+        ▼                                                 ▼
+   FX Beta (Over InpBetaPeriod)                     FX Alpha (Over InpAlphaPeriod)
+   (Sxy / Sxx) * ResolveBetaSign(sym)               (mean_Y - β*mean_X) * ResolveAlphaSign(sym)
+                                                    Scaled to Cum%, bps/bar, or t-Stat
 ```
 
-### 2.1. Shared Time Axis, Timestamp Alignment & Dual Metrics
+### 2.1. Evaluation Bar Selection (`DASH_BAR_LIVE` vs. `DASH_BAR_CLOSED`)
 
-In each render cycle, `PrepareUSDBenchmark()` validates readiness across all 7 USD basket pairs, acquires `g_lookback_bars` timestamps on `g_calc_timeframe`, executes `CUSDIndexCalculator` once, and extracts stationary benchmark log-returns $X_t = \ln(I_t / I_{t-1})$.
+- **`DASH_BAR_LIVE` (`eval_idx = g_bench_count - 1`):** Evaluates the currently forming live bar in real time for intraday monitoring.
+- **`DASH_BAR_CLOSED` (`eval_idx = g_bench_count - 2`):** Evaluates strictly the latest finalized closed bar (`[C]` header tag) for non-repainting signal confirmation.
 
-For each row symbol $s$, `ComputeSymbolBetaAlpha()` fetches `g_bench_count + 40` bars, aligns closes onto `g_bench_time[]` via a Two-Pointer sweep (handling 1–2 minute Friday close offsets seamlessly), and computes exact 2-pass Beta and Alpha at `eval_idx` (`DASH_BAR_LIVE` or `DASH_BAR_CLOSED`):
+### 2.2. Pair Orientation & Perspective Signs
 
-- **FX Beta:** $\beta_s = (\text{Cov}/\text{Var}_x) \cdot \text{BetaSign}_s$ (`FX_ORIENT_ALIGNED` flips USD-Quote pairs by `-1.0`; `FX_ORIENT_RAW` uses `+1.0`).
-- **FX Alpha:** $\alpha_{\text{bar}, s} = (\bar{Y} - \beta_{\text{raw}, s} \bar{X}) \cdot \text{AlphaSign}_s$ (`ALPHA_DIR_CHART` uses `+1.0`; `ALPHA_DIR_VS_USD` flips USD-Base pairs by `-1.0`), scaled as `Cum%`, `bps/bar`, or noise-normalized `t-Stat`.
+- **Beta Sign (`ResolveBetaSign`):**
+  - `FX_ORIENT_ALIGNED`: Multiplies raw Beta by `-1.0` when Quote Currency is `USD` (`EURUSD`, `GBPUSD`, `AUDUSD`, `NZDUSD`, `XAUUSD`) and `+1.0` when Base Currency is `USD` or non-USD cross (`USDJPY`, `USDCHF`, `USDCAD`, `EURJPY`). Positive Beta uniformly represents normal directional coupling to a USD-strength benchmark.
+  - `FX_ORIENT_RAW`: `+1.0` unconditionally (raw chart sensitivity).
+- **Alpha Sign (`ResolveAlphaSign`):**
+  - `ALPHA_DIR_CHART`: `+1.0` unconditionally (`+Alpha` = chart-upward outperformance).
+  - `ALPHA_DIR_VS_USD`: `-1.0` for USD-Base pairs (`USDJPY`, `USDCHF`, `USDCAD`), `+1.0` for USD-Quote pairs (`EURUSD`, `GBPUSD`, etc.), so `+Alpha` uniformly highlights strength of the non-USD currency leg against USD.
 
-### 2.2. Exact 4-Corner Coordinate Equations
+### 2.3. Two-Pass Centered Regression & Output Scales
 
-Let $W_{\text{sym}} = \text{InpColSymWidth}$, $W_\beta = \text{InpColBetaWidth}$, $W_\alpha = \text{InpColAlphaWidth}$, $H = \text{InpRowHeight}$, $G = \text{InpGap}$, $\text{step}_y = H + G$, and $\text{total\_w} = W_{\text{sym}} + W_\beta + W_\alpha + 2 G$:
-
-- **Horizontal Column Offsets ($x_{\text{sym}}, x_\beta, x_\alpha$):**
-  - **Left Corners (`FXD_TOP_LEFT`, `FXD_BOTTOM_LEFT`):**
-    $$x_{\text{sym}} = X, \qquad x_\beta = X + W_{\text{sym}} + G, \qquad x_\alpha = X + W_{\text{sym}} + W_\beta + 2G$$
-  - **Right Corners (`FXD_TOP_RIGHT`, `FXD_BOTTOM_RIGHT`):**
-    $$x_{\text{sym}} = X + \text{total\_w}, \qquad x_\beta = X + W_\alpha + G + W_\beta, \qquad x_\alpha = X + W_\alpha$$
-
-- **Vertical Row Offsets ($y$):**
-  - **Top Corners (`FXD_TOP_LEFT`, `FXD_TOP_RIGHT`):**
-    `title_y = Y`, `col_hdr_y = InpShowTitleHeader ? (Y + step_y) : Y`, `row_y(r) = col_hdr_y + (r + 1) * step_y`.
-  - **Bottom Corners (`FXD_BOTTOM_LEFT`, `FXD_BOTTOM_RIGHT`):**
-    `row_y(r) = Y + (N - 1 - r) * step_y`, `col_hdr_y = Y + N * step_y`, `title_y = Y + (N + 1) * step_y`.
+- **FX Beta (Lookback $N_B = \text{InpBetaPeriod} \ge 3$):**
+  $$\beta = \frac{S_{xy}}{S_{xx}} \cdot \text{BetaSign} \quad (\text{skipped if } S_{xx} \le 1.0 \times 10^{-16})$$
+- **FX Alpha (Lookback $N_A = \text{InpAlphaPeriod} \ge 4$):**
+  Let $\alpha_{\text{bar}} = (\bar{Y} - \beta_{\text{raw}} \bar{X}) \cdot \text{AlphaSign}$:
+  - **`ALPHA_SCALE_CUM_PCT`:** $100.0 \cdot N_A \cdot \alpha_{\text{bar}}$ (displayed to 3 decimal places).
+  - **`ALPHA_SCALE_BPS_BAR`:** $10000.0 \cdot \alpha_{\text{bar}}$ (displayed to 3 decimal places).
+  - **`ALPHA_SCALE_TSTAT_IR`:** $\dfrac{\alpha_{\text{bar}} \cdot \sqrt{N_A}}{\sqrt{\max(0,\; S_{yy} - \beta_{\text{raw}} S_{xy}) / (N_A - 2)}}$ (displayed to 2 decimal places; skipped if $\sigma_\varepsilon \le 1.0 \times 10^{-12}$).
 
 ---
 
-## 3. Thermal Palette & Configuration Matrices
+## 3. Regime Classification & Mode Matrices
 
-### 3.1. 5-Zone Thermal Dashboard Cell Matrix
+### 3.1. 5-Zone Cell Color Classification
 
-| Zone | Beta Condition | Alpha Condition | Background Color | Text Color | Interpretation |
-| :---: | :--- | :--- | :---: | :---: | :--- |
-| **Strong Positive** | $\beta \ge +L_{\text{high}}$ | $\alpha \ge +A_{\text{high}}$ | `clrDodgerBlue` | `clrWhite` | High-Beta Leader / Strong Positive Alpha |
-| **Moderate Positive** | $+L_{\text{low}} \le \beta < +L_{\text{high}}$ | $+A_{\text{low}} \le \alpha < +A_{\text{high}}$ | `clrMediumSeaGreen` | `clrWhite` | Normal Positive Beta / Moderate Positive Alpha |
-| **Neutral / Noise** | $-L_{\text{low}} < \beta < +L_{\text{low}}$ | $-A_{\text{low}} < \alpha < +A_{\text{low}}$ | `clrWhite` | `clrDarkGray` | Decoupled Beta / Benchmark-Pure Noise |
-| **Moderate Negative** | $-L_{\text{high}} < \beta \le -L_{\text{low}}$ | $-A_{\text{high}} < \alpha \le -A_{\text{low}}$ | `clrCoral` | `clrWhite` | Moderate Inverse Beta / Moderate Negative Alpha |
-| **Strong Negative** | $\beta \le -L_{\text{high}}$ | $\alpha \le -A_{\text{high}}$ | `clrCrimson` | `clrWhite` | Strong Inverse Beta / Strong Negative Alpha |
-| **Synchronizing** | `EMPTY_VALUE` | `EMPTY_VALUE` | `clrWhite` | `clrSilver` | Displays `"Sync..."` while symbol history loads |
+Both Beta and Alpha cells use symmetrical 5-zone regime coloring controlled by their respective `High` and `Low` thresholds:
 
-### 3.2. Watchlist, Widget & Anchor Modes
+| Zone | Beta / Alpha Condition | Background Color | Text Color | Meaning |
+| :--- | :--- | :---: | :---: | :--- |
+| **Neutral / Noise** | `-Low < val < +Low` | `InpColorNeutralBG` (`clrWhite`) | `InpColorNeutralTx` (`clrDarkGray`) | Decoupled / benchmark-noise dead zone |
+| **Positive Normal** | `+Low <= val < +High` | `InpColorPosNorm` (`clrMediumSeaGreen`) | `clrWhite` | Moderate positive sensitivity / outperformance |
+| **Positive Strong** | `val >= +High` | `InpColorPosHigh` (`clrDodgerBlue`) | `clrWhite` | High-Beta leader / strong positive Alpha breakout |
+| **Negative Normal** | `-High < val <= -Low` | `InpColorNegNorm` (`clrCoral`) | `clrWhite` | Moderate inverse Beta / negative Alpha |
+| **Negative Strong** | `val <= -High` | `InpColorNegHigh` (`clrCrimson`) | `clrWhite` | Strong inverse Beta / negative Alpha breakdown |
 
-| Setting | Condition / Option | Operational Behavior |
+*Cells awaiting historical synchronization display `"Sync..."` in light gray.*
+
+### 3.2. Asset Population & Layout Modes
+
+| Mode | Condition | Behavior |
 | :--- | :--- | :--- |
-| `InpSymbols` | Non-empty CSV (`"EURUSD,GBPUSD,..."`) | Applies broker `Prefix`/`Suffix`, validates `SYMBOL_EXIST`, displays up to `InpMaxSymbols`. |
-| `InpSymbols` | Empty (`""`) and `InpMaxSymbols == 1` | **Widget Mode:** Automatically locks to `_Symbol` and updates dynamically upon chart switches. |
-| `InpSymbols` | Empty (`""`) and `InpMaxSymbols > 1` | **Market Watch Mode:** Displays active Market Watch symbols and auto-syncs additions/removals. |
-| `InpShowTitleHeader` | `true` / `false` | Renders optional full-width `InpTitleText` group header bar above column headers. |
-| `InpAnchorCorner` | `FXD_TOP_LEFT`, `BOTTOM_LEFT`, `TOP_RIGHT`, `BOTTOM_RIGHT` | Anchors panel cleanly to any chart corner with consistent left-to-right columns. |
+| **Custom CSV Watchlist** | `InpSymbols != ""` | Splits comma-separated list, applies `InpSymbolPrefix` / `InpSymbolSuffix`, caps at `InpMaxSymbols`. |
+| **1-Row Active Chart Widget** | `InpSymbols == ""` and `InpMaxSymbols == 1` | Locks dynamically onto `_Symbol` and updates automatically upon chart symbol switching. |
+| **Market Watch Auto-Scan** | `InpSymbols == ""` and `InpMaxSymbols > 1` | Reads up to `InpMaxSymbols` visible Market Watch symbols and re-syncs if `SymbolsTotal(true)` changes. |
 
 ---
 
-## 4. Synchronization, Throttling & 1-Click Switching Protocol
+## 4. Synchronization, Throttling & 4-Corner UI Architecture
 
-1. **Affix-Safe Resolution & Auto-Sync:** `ApplyAffixes()` avoids double-affixing, `ParseSymbols()` enables valid symbols via `SymbolSelect()`, and `OnCalculate()` detects both Market Watch count shifts and active-symbol widget switches in real time.
-2. **250 ms DirectX Throttling & Reentrancy Guard:** `OnCalculate()` throttles `RenderDashboard()` to at most once every `250 ms` via `GetTickCount64()`, while `g_updating` prevents overlapping redraws. `OnTimer()` ensures continuous synchronization across off-hours and initial downloads.
-3. **Dual-Layer 1-Click Chart Switching (`OnChartEvent`):** Clicking either `B__SymBtn_<sym>` (`Z = 100`) or `S__SymBtn_<sym>` (`Z = 99`) resets `OBJPROP_STATE = false` immediately and invokes `ChartSetSymbolPeriod(0, target_symbol, _Period)`. Clicking non-switcher cells resets button state cleanly without modifying the chart.
-4. **Clean Exit & Multi-Instance Isolation:** Every object sets `OBJPROP_HIDDEN = true` and `OBJPROP_SELECTABLE = false`. `OnDeinit()` kills the timer and deletes strictly objects prefixed by `FAD_<ChartID>_<EnumToString(CalcTimeframe)>_<InstanceID>_`.
+### 4.1. Short-History Custom Symbol Compatibility (`D1` Guard)
+
+Custom symbols constructed from `100,000–200,000` M1 bars typically hold `~70–140` `D1` bars—fewer than the standard `250`-bar multi-timeframe window. To prevent `D1` dashboards from stalling on `"Sync..."`, `OnInit()` separates:
+
+- **`g_min_req_bars = MathMax(InpBetaPeriod, InpAlphaPeriod) + 5`:** Exact minimum bar threshold checked by `CDataSync::EnsureHTFDataReady()` and `iBars()`.
+- **`g_lookback_bars = MathMax(g_min_req_bars + 40, 250)`:** Desired upper cap (`g_bench_count = MathMin(avail, g_lookback_bars)`).
+
+### 4.2. Render Throttling & DirectX Anti-Bleed Shields
+
+1. **Zero-Freeze Throttling:** `OnCalculate()` throttles dashboard recalculation and `ChartRedraw(0)` to at most once every `250 ms` via `GetTickCount64()`, backed by `OnTimer()` (`InpRefreshSeconds`, default `2` s) for off-hours and cold-startup synchronization.
+2. **4-Corner Coordinate Geometry:** Supports `FXD_TOP_LEFT`, `FXD_BOTTOM_LEFT`, `FXD_TOP_RIGHT`, and `FXD_BOTTOM_RIGHT`. Bottom anchors grow upward cleanly (`data -> col_hdr -> TitleHeader`); right anchors align column offsets leftward cleanly from `InpTableX`.
+3. **DirectX Shielding & Dual-Layer Clicks:** Every cell pairs a solid `OBJ_RECTANGLE_LABEL` raster shield (`Z-Order = 99`) directly beneath a border-matched flat `OBJ_BUTTON` (`Z-Order = 100`) to prevent MT5 DirectX transparency bleed. `OnChartEvent()` intercepts clicks on both `S__SymBtn_*` and `B__SymBtn_*` layers to switch the active chart via `ChartSetSymbolPeriod(0, target_symbol, _Period)`.
 
 ---
 
@@ -116,115 +128,88 @@ Let $W_{\text{sym}} = \text{InpColSymWidth}$, $W_\beta = \text{InpColBetaWidth}$
 
 ### === Asset Selection & Timeframe Settings ===
 
-- **`InpSymbols`** (*default: `"EURUSD,GBPUSD,AUDUSD,NZDUSD,USDJPY,USDCHF,USDCAD"`*): Comma-separated target symbols; set empty (`""`) for Market Watch or set `InpMaxSymbols = 1` for Single-Row Active Chart Widget mode.
-- **`InpMaxSymbols`** (*default: `15`*): Maximum displayed rows (`1` activates Widget mode when `InpSymbols` is empty).
-- **`InpTimeframe`** (*default: `PERIOD_CURRENT`*): Evaluation timeframe (`PERIOD_CURRENT` or higher HTF).
-- **`InpEvalBar`** (*default: `DASH_BAR_LIVE`*): Selects `DASH_BAR_LIVE` or `DASH_BAR_CLOSED`.
-- **`InpRefreshSeconds`** (*default: `2`*): Background `OnTimer` refresh interval in seconds (minimum: `1`).
-- **`InpInstanceID`** (*default: `1`*): Unique integer identifier allowing multiple categorized panels on the same chart.
+- **`InpSymbols`** (*default: `"EURUSD,GBPUSD,AUDUSD,NZDUSD,USDJPY,USDCHF,USDCAD"`*): Comma-separated target symbol list. Leave empty with `InpMaxSymbols = 1` for Active Chart Widget mode, or empty with `InpMaxSymbols > 1` for Market Watch mode.
+- **`InpMaxSymbols`** (*default: `15`*, *min: `1`*): Maximum number of asset rows displayed.
+- **`InpTimeframe`** (*default: `PERIOD_CURRENT`*): Calculation timeframe (`PERIOD_CURRENT` or any timeframe).
+- **`InpEvalBar`** (*default: `DASH_BAR_LIVE`*): `DASH_BAR_LIVE` (real-time forming bar) or `DASH_BAR_CLOSED` (last finalized bar).
+- **`InpRefreshSeconds`** (*default: `2`*, *min: `1`*): Background `OnTimer()` refresh interval in seconds.
+- **`InpInstanceID`** (*default: `1`*): Unique integer identifier allowing multiple dashboards on the same chart without object collisions.
+
+### === Benchmark Source Settings ===
+
+- **`InpBenchSource`** (*default: `FX_BENCH_CUSTOM_SYMBOL`*): `FX_BENCH_CUSTOM_SYMBOL` (typed symbol) or `FX_BENCH_EW7_INTERNAL` (built-in 7-pair basket).
+- **`InpBenchmarkSymbol`** (*default: `"USD_EW5"`*): Custom/Synthetic or broker benchmark symbol name (used when `InpBenchSource = FX_BENCH_CUSTOM_SYMBOL`; affixes are NOT applied to this field).
 
 ### === FX Beta Settings ===
 
-- **`InpBetaPeriod`** (`20`, min `3`), **`InpOrientMode`** (`FX_ORIENT_ALIGNED` / `FX_ORIENT_RAW`), **`InpHighBetaLvl`** (`1.00`), **`InpLowBetaLvl`** (`0.25`).
+- **`InpBetaPeriod`** (*default: `20`*, *min: `3`*): Rolling Beta lookback window.
+- **`InpOrientMode`** (*default: `FX_ORIENT_ALIGNED`*): `FX_ORIENT_ALIGNED` or `FX_ORIENT_RAW`.
+- **`InpHighBetaLvl`** (*default: `1.00`*): High-Beta threshold (`>= 1.00`).
+- **`InpLowBetaLvl`** (*default: `0.25`*): Neutral / decoupled threshold (`0.0 <= Low < High`).
 
 ### === FX Alpha Settings ===
 
-- **`InpAlphaPeriod`** (`20`, min `4`), **`InpDirMode`** (`ALPHA_DIR_CHART` / `ALPHA_DIR_VS_USD`), **`InpScaleMode`** (`ALPHA_SCALE_CUM_PCT` / `BPS_BAR` / `TSTAT_IR`), **`InpHighAlphaLvl`** (`0.25`), **`InpLowAlphaLvl`** (`0.05`).
+- **`InpAlphaPeriod`** (*default: `20`*, *min: `4`*): Rolling Alpha regression window.
+- **`InpDirMode`** (*default: `ALPHA_DIR_CHART`*): `ALPHA_DIR_CHART` or `ALPHA_DIR_VS_USD`.
+- **`InpScaleMode`** (*default: `ALPHA_SCALE_CUM_PCT`*): `ALPHA_SCALE_CUM_PCT`, `ALPHA_SCALE_BPS_BAR`, or `ALPHA_SCALE_TSTAT_IR`.
+- **`InpHighAlphaLvl`** (*default: `0.25`*): Strong Alpha threshold (e.g., `0.25` for `Cum%`, `2.00` for `t-Stat`).
+- **`InpLowAlphaLvl`** (*default: `0.05`*): Noise dead-zone threshold (`0.0 <= Low < High`; e.g., `0.50` for `t-Stat`).
 
-### === Forex Basket Symbols (7-Pair Equal-Weighted USD) ===
+### === Built-In EW7 & Target Symbol Affix Settings ===
 
-- **`InpSymbolPrefix`** / **`InpSymbolSuffix`**, **`InpSymEURUSD` .. `InpSymUSDCAD`**.
+- **`InpSymbolPrefix`** / **`InpSymbolSuffix`** (*default: `""`*): Broker affixes applied to `InpSymbols` CSV entries and built-in `EW7` basket legs.
+- **`InpSymEURUSD` .. `InpSymUSDCAD`**: Base names for the 7 major USD basket pairs when `InpBenchSource = FX_BENCH_EW7_INTERNAL`.
 
 ### === Placement, Group Header & Sizing (Pixels) ===
 
-- **`InpAnchorCorner`** (*default: `FXD_TOP_LEFT`*): Selects `FXD_TOP_LEFT`, `FXD_BOTTOM_LEFT`, `FXD_TOP_RIGHT`, or `FXD_BOTTOM_RIGHT`.
-- **`InpTableX`** (`20`) / **`InpTableY`** (`50`), **`InpColSymWidth`** (`110`), **`InpColBetaWidth`** (`90`), **`InpColAlphaWidth`** (`110`), **`InpRowHeight`** (`22`), **`InpGap`** (`2`), **`InpFontSize`** (`9`).
-- **`InpShowTitleHeader`** (*default: `false`*) / **`InpTitleText`** (*default: `"FX Majors"`*): Enables and titles the optional group header bar above the column headers.
+- **`InpAnchorCorner`** (*default: `FXD_TOP_LEFT`*): Dashboard anchor corner (`FXD_TOP_LEFT`, `FXD_BOTTOM_LEFT`, `FXD_TOP_RIGHT`, `FXD_BOTTOM_RIGHT`).
+- **`InpTableX`** / **`InpTableY`** (*default: `20` / `50`*): Horizontal and vertical offsets from the selected anchor corner.
+- **`InpColSymWidth`** / **`InpColBetaWidth`** / **`InpColAlphaWidth`** (*default: `110` / `90` / `110`*, *min: `40`*): Column widths in pixels.
+- **`InpRowHeight`** / **`InpGap`** / **`InpFontSize`** (*default: `22` / `2` / `9`*): Row height (min `14`), cell gap, and UI font size (`Trebuchet MS`).
+- **`InpShowTitleHeader`** / **`InpTitleText`** (*default: `false` / `"FX Majors"`*): Toggles and labels the full-width header bar above column headers.
 
 ### === Visual Theme Colors ===
 
-- **`InpTitleBG`** (`clrMidnightBlue`), **`InpTitleTextCol`** (`clrWhite`), **`InpHeaderBG`** (`clrDarkSlateGray`), **`InpHeaderText`** (`clrWhite`), **`InpActiveSymBG`** (`clrSteelBlue`), **`InpActiveSymText`** (`clrWhite`), **`InpSymBG`** (`clrLightGray`), **`InpSymText`** (`clrBlack`), **`InpColorNeutralBG`**, **`InpColorNeutralTx`**, **`InpColorPosNorm`**, **`InpColorPosHigh`**, **`InpColorNegNorm`**, **`InpColorNegHigh`**.
+- **`InpTitleBG`**, **`InpTitleTextCol`**, **`InpHeaderBG`**, **`InpHeaderText`**, **`InpActiveSymBG`**, **`InpActiveSymText`**, **`InpSymBG`**, **`InpSymText`**, **`InpColorNeutralBG`**, **`InpColorNeutralTx`**, **`InpColorPosNorm`**, **`InpColorPosHigh`**, **`InpColorNegNorm`**, **`InpColorNegHigh`**.
 
 ---
 
-## 6. Quantitative Trading Playbooks
+## 6. Quantitative Trading Workflows & Risk Disclaimer
 
-```text
-┌────────────────────────────────────────────────────────────────────────┐
-│                FX BETA & ALPHA DASHBOARD PLAYBOOKS                     │
-├────────────────────────────────────────────────────────────────────────┤
-│ 1. Best-in-Class Pair Selection: Scan all 7 majors simultaneously;     │
-│                                  click Blue Beta + Strong Alpha leader.│
-│ 2. Asymmetric Cross Synthesis:   Use ALPHA_DIR_VS_USD; pair strongest  │
-│                                  +Alpha leg against weakest -Alpha leg.│
-│ 3. Categorized Multi-Panels:     Run Instance 1 ("FX Majors", Top-Left)│
-│                                  + Instance 2 ("JPY Crosses", Top-Right│
-│ 4. 1-Row Chart Widget Mode:      Set InpSymbols="", InpMaxSymbols=1,   │
-│                                  FXD_BOTTOM_LEFT for single-chart HUD. │
-└────────────────────────────────────────────────────────────────────────┘
-```
+### 6.1. Workflow 1: Simultaneous Portfolio Leader Scan Against `USD_EW5`
 
-### 6.1. Playbook 1: Categorized FX Group Dashboards (`InpShowTitleHeader = true`)
+- **Setup:** `InpBenchSource = FX_BENCH_CUSTOM_SYMBOL`, `InpBenchmarkSymbol = "USD_EW5"`, `InpSymbols = "EURUSD,GBPUSD,AUDUSD,USDJPY,USDCHF"`, `InpOrientMode = FX_ORIENT_ALIGNED`, `InpScaleMode = ALPHA_SCALE_TSTAT_IR` (`High = 2.0`, `Low = 0.5`).
+- **Action:** Identify rows showing **Blue Beta (`>= 1.0`)** paired with **Blue/Green Alpha (`>= +2.0 t-Stat`)** when USD weakens, or click the symbol row directly to inspect chart structure immediately.
 
-- **Setup:**
-  - Instance 1: `InpSymbols = "EURUSD,GBPUSD,AUDUSD,NZDUSD,USDJPY,USDCHF,USDCAD"`, `InpShowTitleHeader = true`, `InpTitleText = "FX Majors"`, `InpAnchorCorner = FXD_TOP_LEFT`, `InpInstanceID = 1`.
-  - Instance 2: `InpSymbols = "EURJPY,GBPJPY,AUDJPY,EURGBP,XAUUSD"`, `InpShowTitleHeader = true`, `InpTitleText = "Crosses & Metals"`, `InpAnchorCorner = FXD_TOP_RIGHT`, `InpInstanceID = 2`.
-- **Logic:** Separates primary USD majors from secondary crosses cleanly with labeled panels and instant 1-click navigation.
+### 6.2. Workflow 2: Asymmetric Cross-Pair Discovery (`ALPHA_DIR_VS_USD`)
 
-### 6.2. Playbook 2: Single-Row Active Chart Widget (`InpMaxSymbols = 1`)
+- **Setup:** Switch `InpDirMode = ALPHA_DIR_VS_USD`.
+- **Action:** Sort mentally for the strongest positive-Alpha currency (e.g., `EURUSD` at `▲ +2.45`) and the weakest negative-Alpha currency (e.g., `USDJPY` at `▼ -2.10`) to isolate high-momentum non-USD crosses (`EURJPY` Long).
 
-- **Setup:** Set `InpSymbols = ""`, `InpMaxSymbols = 1`, `InpAnchorCorner = FXD_BOTTOM_LEFT`, `InpTableY = 30`.
-- **Logic:** Automatically locks to `_Symbol` and updates whenever you switch charts—replacing a standalone widget indicator without maintaining separate codebases.
+### 6.3. Workflow 3: Multi-Timeframe Dashboard Stacking
 
-### 6.3. Playbook 3: Cross-Currency Pair Discovery (`ALPHA_DIR_VS_USD`)
+- Attach two instances onto one master workspace chart using distinct `InpInstanceID` values (`1` and `2`), placing an `H1` scanner at `FXD_TOP_LEFT` and an `H4` or `D1` scanner at `FXD_BOTTOM_LEFT` (with `InpShowTitleHeader = true` and `InpTitleText = "H1 vs USD_EW5"` / `"H4 vs USD_EW5"`).
 
-- **Setup:** Set `InpDirMode = ALPHA_DIR_VS_USD`, `InpScaleMode = ALPHA_SCALE_CUM_PCT`.
-- **Logic:** Ranks non-USD currency strength uniformly across all majors; pair the strongest `+Alpha` row against the weakest `-Alpha` row to isolate asymmetric cross opportunities.
+### 6.4. Workflow 4: Compact 1-Row Active Chart Widget
 
-> **Risk & Testing Disclaimer:** This dashboard scanner renders statistical regression metrics strictly for analytical and research purposes. It does not guarantee profitability or risk-free trading. All trading decisions, pair selections, and automated systems guided by these metrics require thorough out-of-sample validation and forward testing; historical backtest results do not guarantee future performance.
+- Set `InpSymbols = ""`, `InpMaxSymbols = 1`, `InpAnchorCorner = FXD_BOTTOM_RIGHT`, `InpEvalBar = DASH_BAR_CLOSED` to display a single non-repainting status bar for whichever symbol chart you switch to.
+
+> **Risk & Testing Disclaimer:** This dashboard is an analytical visualization and symbol-scanning tool implementing rolling regression mathematics. It does **not** guarantee profitability or risk-free trading. Any trading decisions or automated rules built around Beta/Alpha regimes require rigorous historical backtesting, walk-forward / out-of-sample validation, and strict stop-loss and position-sizing risk controls.
 
 ---
 
-## 7. Graphical Object Map & Programmatic Control
+## 7. Chart Object Map & Integration Guide
 
-Because **FX Beta & Alpha Dashboard Pro** is a pure chart interface (`#property indicator_buffers 0`, `#property indicator_plots 0`), telemetry is rendered via raster-shielded flat buttons.
+### Buffer & Object Architecture
 
-### Deterministic Object Namespace & Z-Order Map
+Because **FX Beta/Alpha Dashboard Pro** is a pure chart-window GUI scanner (`indicator_buffers = 0`, `indicator_plots = 0`), it exposes zero `iCustom()` data buffers. All graphical elements live strictly within an isolated per-instance namespace:
 
-All objects share the instance-isolated prefix:
-`FAD_<ChartID>_<EnumToString(CalcTimeframe)>_<InstanceID>_`
+- **Namespace Prefix (`g_prefix`):** `FAD_<ChartID>_<CalcTimeframe>_<InpInstanceID>_`
+- **Raster Shield Layer (`Z-Order = 99`):** `<g_prefix>S_<Suffix>` (`OBJ_RECTANGLE_LABEL`)
+- **Flat Button Layer (`Z-Order = 100`):** `<g_prefix>B_<Suffix>` (`OBJ_BUTTON`)
+- **Cell Suffixes:** `TitleHeader`, `H_Sym`, `H_Beta`, `H_Alpha`, `_SymBtn_<Symbol>`, `Beta_<Symbol>`, `Alpha_<Symbol>`
+- **Clean Cleanup:** `OnDeinit()` calls `EventKillTimer(); ObjectsDeleteAll(0, g_prefix); ChartRedraw(0);`, leaving all user drawings and concurrent dashboards untouched.
 
-| Cell Role | Raster Shield (`Z=99`, `OBJ_RECTANGLE_LABEL`) | Foreground Button (`Z=100`, `OBJ_BUTTON`) | Width |
-| :--- | :--- | :--- | :---: |
-| **Optional Group Title** | `<prefix>S_TitleHeader` | `<prefix>B_TitleHeader` | `total_w` |
-| **Header: Symbol** | `<prefix>S_H_Sym` | `<prefix>B_H_Sym` | `InpColSymWidth` |
-| **Header: FX Beta** | `<prefix>S_H_Beta` | `<prefix>B_H_Beta` | `InpColBetaWidth` |
-| **Header: FX Alpha** | `<prefix>S_H_Alpha` | `<prefix>B_H_Alpha` | `InpColAlphaWidth` |
-| **Row `r`: Switcher** | `<prefix>S__SymBtn_<sym>` | `<prefix>B__SymBtn_<sym>` | `InpColSymWidth` |
-| **Row `r`: FX Beta** | `<prefix>S_Beta_<sym>` | `<prefix>B_Beta_<sym>` | `InpColBetaWidth` |
-| **Row `r`: FX Alpha** | `<prefix>S_Alpha_<sym>` | `<prefix>B_Alpha_<sym>` | `InpColAlphaWidth` |
+### Automated EA Integration Note
 
-### Programmatic Attachment Snippet (MQL5)
-
-```mql5
-//--- Example: Attach a Bottom-Left 1-Row Active Chart FX Beta/Alpha Widget
-int dash_handle = iCustom(_Symbol, _Period, "FX_Beta_Alpha_Dashboard_Pro",
-                          "",                       // InpSymbols (Empty + Max=1 -> Active Chart)
-                          1,                        // InpMaxSymbols
-                          PERIOD_CURRENT,           // InpTimeframe
-                          DASH_BAR_LIVE,            // InpEvalBar
-                          2,                        // InpRefreshSeconds
-                          1,                        // InpInstanceID
-                          20,                       // InpBetaPeriod
-                          FX_ORIENT_ALIGNED,        // InpOrientMode
-                          1.00,                     // InpHighBetaLvl
-                          0.25,                     // InpLowBetaLvl
-                          20,                       // InpAlphaPeriod
-                          ALPHA_DIR_CHART,          // InpDirMode
-                          ALPHA_SCALE_CUM_PCT       // InpScaleMode
-                          // ... basket, sizing & visual parameters fall back to defaults
-                         );
-
-if(dash_handle != INVALID_HANDLE)
-   ChartIndicatorAdd(0, 0, dash_handle);
-```
+To read numeric FX Beta and FX Alpha values programmatically inside an Expert Advisor via `iCustom()` + `CopyBuffer()`, query **`FX_Beta_Pro` (v3.00)** and **`FX_Alpha_Pro` (v3.00)** directly using the identical `FX_BENCH_CUSTOM_SYMBOL` and `InpBenchmarkSymbol` inputs.
