@@ -4,7 +4,7 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "2.04" // Deferred Market Watch Subscription (Disabled Recipes Never Pollute Market Watch)
+#property version     "2.05" // Server-Sync Tip-Check in WaitForComponentHistory (Prevents Empty Gap Artifacts)
 #property description "Reusable engine for creating, backfilling, and live-streaming Custom Symbol benchmarks."
 
 #ifndef SYNTHETIC_BENCHMARK_ENGINE_MQH
@@ -69,7 +69,7 @@ private:
    long                    m_last_time_msc;
 
    string            StripCustomPrefix(const string path) const;
-   bool              WaitForComponentHistory(const string symbol, const datetime start_time, const datetime end_time, const uint timeout_ms = 8000) const;
+   bool              WaitForComponentHistory(const string symbol, const datetime start_time, const datetime end_time, const uint timeout_ms = 12000) const;
    bool              IsMarketSessionActive(const datetime srv_time) const;
    double            EvaluateDirectionalLeg(const double price, const double weight) const;
    string            BuildDynamicFormulaText(void) const;
@@ -94,6 +94,7 @@ public:
                             const double leg_scale = 1.0, const bool subscribe = true);
    bool              ValidateAllLegsExist(void) const;
    bool              SubscribeAllLegs(void);
+   bool              HasActiveSession(const datetime srv_time) const { return IsMarketSessionActive(srv_time); }
 
    bool              EnsureCustomSymbol(const string session_origin_symbol = "");
    bool              SyncAndBuildHistory(const datetime start_time,
@@ -461,27 +462,53 @@ bool CSyntheticBenchmarkEngine::EnsureCustomSymbol(const string session_origin_s
   }
 
 //+------------------------------------------------------------------+
-//| Helper: Wait for Terminal to Sync M1 History for a Leg           |
+//| Helper: Wait Until Component M1 History Reaches end_time Tip     |
 //+------------------------------------------------------------------+
 bool CSyntheticBenchmarkEngine::WaitForComponentHistory(const string symbol, const datetime start_time,
       const datetime end_time, const uint timeout_ms) const
   {
-   uint t0 = GetTickCount();
+   uint     t0           = GetTickCount();
+   datetime prev_last_t  = 0;
+   int      prev_count   = -1;
+   int      stable_ticks = 0;
+
    MqlRates probe[];
    ArraySetAsSeries(probe, false);
 
    while(GetTickCount() - t0 < timeout_ms)
      {
+      ArraySetAsSeries(probe, false);
       int copied = CopyRates(symbol, PERIOD_M1, start_time, end_time, probe);
       if(copied > 0)
-         return true;
+        {
+         ArraySetAsSeries(probe, false);
+         datetime last_t = probe[copied - 1].time;
+
+         // History tip reached current server time (within 3 minutes)
+         if(last_t >= end_time - 180)
+            return true;
+
+         // If server is closed (weekend / off-hours), exit cleanly once tip stabilizes for 2s
+         if(copied == prev_count && last_t == prev_last_t)
+           {
+            stable_ticks++;
+            if(stable_ticks >= 8 && (GetTickCount() - t0 >= 2000))
+               return true;
+           }
+         else
+           {
+            stable_ticks = 0;
+            prev_count   = copied;
+            prev_last_t  = last_t;
+           }
+        }
 
       if(IsStopped())
          return false;
 
-      Sleep(100);
+      Sleep(250);
      }
-   return false;
+   return (prev_count > 0);
   }
 
 //+------------------------------------------------------------------+
@@ -505,7 +532,7 @@ bool CSyntheticBenchmarkEngine::SyncAndBuildHistory(const datetime start_time,
          PrintFormat("SyntheticEngine Warning: CustomRatesDelete returned %d (Err=%d).", del, GetLastError());
      }
 
-// 1. Copy M1 History for All Legs
+// 1. Copy M1 History for All Legs (Ensuring Fresh Tip Synchronization)
    SLegRates leg_data[];
    ArrayResize(leg_data, m_leg_count);
 
@@ -515,7 +542,7 @@ bool CSyntheticBenchmarkEngine::SyncAndBuildHistory(const datetime start_time,
 
    for(int k = 0; k < m_leg_count; k++)
      {
-      WaitForComponentHistory(m_legs[k].symbol, start_time, end_time, 8000);
+      WaitForComponentHistory(m_legs[k].symbol, start_time, end_time, 12000);
 
       ArraySetAsSeries(leg_data[k].bars, false);
       int copied = CopyRates(m_legs[k].symbol, PERIOD_M1, start_time, end_time, leg_data[k].bars);
@@ -589,7 +616,7 @@ bool CSyntheticBenchmarkEngine::SyncAndBuildHistory(const datetime start_time,
            }
          m_base_multiplier = (raw_prod > 1.0e-12) ? (eff_target / raw_prod) : 1.0;
         }
-      else // BASKET_ARITHMETIC_SUM: Equalizes heterogeneous leg price scales at anchor/start
+      else
         {
          for(int k = 0; k < m_leg_count; k++)
            {
