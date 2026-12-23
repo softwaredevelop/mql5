@@ -1,8 +1,8 @@
-# Synthetic Benchmark Suite (Engine v2.04)
+# Synthetic Benchmark Suite (Engine v2.05)
 
-## Institutional Multi-Leg Custom Symbol Engine, FX & Equity Basket Builders & Zero-Recompile Live Feed Service for MetaTrader 5
+## Institutional Multi-Leg Custom Symbol Engine, FX & Equity Basket Builders & Self-Healing Live Feed Service for MetaTrader 5
 
-**Enterprise Apex Edition — Two-Pointer M1 Backfill, Anchor Base-100 Calibration & Selective Background Streaming*
+**Enterprise Apex Edition — Two-Pointer M1 Backfill, Anchor Base-100 Calibration & Self-Healing Background Streaming*
 
 ---
 
@@ -20,14 +20,14 @@ Unlike MT5's manual GUI Synthetic Symbol formula engine—which cannot be create
 │    • Build_FX_Benchmark.mq5 (v1.04)     -> USD_EW5, USD_EW6, USD_EW7, BBDXY   │
 │    • Build_Equity_Benchmark.mq5 (v1.03) -> MAG7_EW, EQ_EW9                    │
 ├───────────────────────────────────────────────────────────────────────────────┤
-│ 2. Core Engine (SyntheticBenchmark_Engine.mqh v2.04)                          │
+│ 2. Core Engine (SyntheticBenchmark_Engine.mqh v2.05)                          │
 │    • Geometric Product & Arithmetic Buy-and-Hold Basket Math                  │
-│    • Anchor Base-100 Calibration & Two-Pointer M1 Timestamp Alignment         │
+│    • Anchor Base-100 Calibration & Server-Tip History Synchronization         │
 │    • Deferred Market Watch Subscription & .cfg Recipe Persistence             │
 ├───────────────────────────────────────────────────────────────────────────────┤
-│ 3. Live Service (Benchmarks_LiveService.mq5 v1.03)                            │
+│ 3. Live Service (Benchmarks_LiveService.mq5 v1.04)                            │
 │    • Chart-Free Background Service (Navigator -> Services -> Start)           │
-│    • Startup M1 Gap Catch-Up & Real-Time CustomTicksAdd Streaming             │
+│    • Self-Healing Startup, Reconnect & Sleep-Wake Gap Synchronization         │
 │    • Passive Inspection, Whitelist & 15-Minute Zero-Recompile Reload Guard    │
 └───────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -35,7 +35,7 @@ Unlike MT5's manual GUI Synthetic Symbol formula engine—which cannot be create
 ### Independent vs. Live-Streamed Operation
 
 - **Without the Service:** Custom symbols created by the Build Scripts retain their complete synchronized M1–MN1 historical data and are immediately usable for historical chart analysis.
-- **With `Benchmarks_LiveService`:** On startup, the Service automatically catches up any M1 bars missed since the last build, then streams real-time synthetic `Bid`/`Ask` ticks continuously in the background without requiring any extra open chart.
+- **With `Benchmarks_LiveService`:** On startup, reconnect, or OS sleep wake-up, the Service automatically verifies server history tips across all FX and equity legs, heals any missed M1 bars non-destructively, and streams real-time synthetic `Bid`/`Ask` ticks continuously in the background without requiring any open chart.
 
 ---
 
@@ -88,7 +88,7 @@ $$\text{dir}_k(t) = \begin{cases} \dfrac{1}{P_k(t)}, & \text{if } w_k < 0 \\ P_k
 
 ### 2.3. Two-Pointer M1 Synchronization & Conservative Bar Construction
 
-1. **Common History Alignment:** After downloading M1 rates for all legs (`WaitForComponentHistory` up to `8000 ms` per leg), `common_start` is set to $\max_k(\text{first\_time}_k)$ so every leg has a valid quote at bar `0`. The leg with the highest bar count supplies the reference time grid, while each leg advances via a monotonic carry-forward pointer (`bars[p + 1].time <= t`), bridging missing rollover minutes cleanly.
+1. **Common History Alignment:** After downloading M1 rates for all legs (`WaitForComponentHistory` up to `12,000 ms` per leg), `common_start` is set to $\max_k(\text{first\_time}_k)$ so every leg has a valid quote at bar `0`. The leg with the highest bar count supplies the reference time grid, while each leg advances via a monotonic carry-forward pointer (`bars[p + 1].time <= t`), bridging missing rollover minutes cleanly.
 2. **Ghost-Wick-Free M1 Envelope:** Because component intrabar highs/lows do not occur at the same second, multiplying or summing leg highs/lows would fabricate unrealistic phantom wicks. Instead, M1 bars use exact synchronized `Open` and `Close` prices with `High = max(Open, Close)` and `Low = min(Open, Close)`—allowing MT5 to aggregate authentic, noise-free bodies and wicks on `M5`, `M15`, `H1`, `H4`, and `D1`.
 
 ---
@@ -130,7 +130,7 @@ Per Bloomberg's *2026 Annual Rebalance of Bloomberg Currency Indices* and *Bloom
 
 ---
 
-## 4. Session Inheritance, History Depth & Zero-Recompile Protocol
+## 4. Session Inheritance, History Depth & Self-Healing Live Protocol
 
 ### 4.1. Trading Sessions & Off-Hours Protection
 
@@ -145,14 +145,14 @@ Per Bloomberg's *2026 Annual Rebalance of Bloomberg Currency Indices* and *Bloom
 - **Anchor Fallback Rule:** If `InpAnchorDate` precedes the earliest common component bar (`common_start`), the engine logs a notice and automatically calibrates `BaseTarget` (`100.0`) at `common_start`.
 - **Chunked Database Writes & 63-Char Description Limit:** Historical M1 bars are pushed in `50,000`-bar batches via `CustomRatesUpdate()`. `SYMBOL_DESCRIPTION` is capped safely at `63` characters so MT5 never rejects custom descriptions.
 
-### 4.3. Zero-Recompile Selective Service Protocol (`Benchmarks_LiveService.mq5 v1.03`)
+### 4.3. Self-Healing Zero-Recompile Service Protocol (`Benchmarks_LiveService.mq5 v1.04`)
 
-1. **Recipe Persistence:** Each build script writes `<Symbol>.cfg` into `MQL5\Files\SyntheticBenchmarks\` via `SaveRecipe()`.
-2. **Passive Recipe Inspection (`subscribe = false`):** Both startup scanning and periodic folder checks load `.cfg` files passively without touching Market Watch. Only benchmarks that pass all three filters subscribe their constituent legs (`EnsureCustomSymbol()` -> `SubscribeAllLegs()`):
-   - **Recipe Switch:** `Enabled=true/false` inside the `.cfg` file.
-   - **Service Whitelist:** `InpActiveSymbols` (comma-separated list, e.g., `"USD_EW5,MAG7_EW"`; empty string runs all enabled recipes).
-   - **Broker Compatibility Check:** `ValidateAllLegsExist()` skips any recipe referencing symbols unavailable on the active broker.
-3. **Hot-Reload (`InpReloadIntervalSec = 900`):** Startup executes an immediate full check and summary log. Thereafter, every `15` minutes (`900` seconds, configurable), `HaveRecipesChanged()` checks file modification timestamps and actionable new recipes—emitting zero log entries when nothing has changed.
+1. **Startup Connection & Server-Tip Verification (`v2.05` + `v1.04`):**
+   - `WaitForBrokerConnection()` waits up to `30` seconds for `TERMINAL_CONNECTED` plus a `1.5`-second handshake delay so the terminal finishes logging in before history queries begin.
+   - `WaitForComponentHistory()` verifies that each leg's M1 history tip actually reaches `end_time - 180` seconds (or exits cleanly after a `2`-second stable-tip check during closed equity sessions or weekends, avoiding unnecessary stalls).
+2. **Full-Window Startup Gap Healing (`InpStartupGapDays = 7`):** Rather than trusting `SERIES_LASTBAR_DATE`—which can jump past an earlier outage if a single newer live tick arrives—the Service synchronizes the full `InpStartupGapDays` M1 window non-destructively (`overwrite_all = false`, preserving `.cfg` multipliers and older history) to patch any mid-history gaps across both FX and equity baskets.
+3. **Runtime Reconnect & Sleep-Wake Self-Healing (`HealActiveSlotGaps`):** The main loop monitors `!was_connected -> is_connected` transitions and server/wall-clock jumps (`> 120` seconds, such as OS sleep wake-up), automatically healing the missing M1 interval and emitting an immediate live tick.
+4. **Passive Recipe Inspection & Hot-Reload (`InpReloadIntervalSec = 900`):** Startup and periodic 15-minute folder scans inspect `.cfg` recipes passively (`subscribe = false`) so disabled or filtered benchmarks never pollute Market Watch, and no log spam is emitted when recipes are unchanged.
 
 ---
 
@@ -192,10 +192,10 @@ Per Bloomberg's *2026 Annual Rebalance of Bloomberg Currency Indices* and *Bloom
 - **`InpEnableLiveService`** (*default: `true`*): Registers symbol for live streaming.
 - **`InpOpenChart`** (*default: `true`*): Opens chart automatically on completion (`PERIOD_CURRENT`).
 
-### 5.3. `Benchmarks_LiveService.mq5` (`v1.03`)
+### 5.3. `Benchmarks_LiveService.mq5` (`v1.04`)
 
 - **`InpActiveSymbols`** (*default: `""`*): Comma-separated whitelist of symbol names to stream (empty = all enabled valid recipes).
-- **`InpStartupGapDays`** (*default: `14`*): Fallback catch-up days if no prior M1 bar exists on the custom symbol.
+- **`InpStartupGapDays`** (*default: `7`*, *min: `1`*): Full recent M1 window (in days) non-destructively synchronized on startup to heal any missed bars or mid-history gaps.
 - **`InpPollIntervalMs`** (*default: `100`*, *clamped `25–5000`*): Background tick polling interval in milliseconds.
 - **`InpReloadIntervalSec`** (*default: `900`*, *`0` = startup only*): Interval in seconds (`900` = 15 minutes) to scan `SyntheticBenchmarks\` for actionable new or edited recipes.
 
