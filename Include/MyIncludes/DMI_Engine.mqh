@@ -3,7 +3,7 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "1.30" // Optimized: Fused Wilder Smoothing Loop & Pipelined Multiplication
+#property version     "1.40" // State-Safe Resize (2048 Reserve), Clean Warmup EMPTY_VALUE & 1e-12 Epsilon Guard
 #property description "Core engine for Directional Movement Index calculations."
 
 #ifndef DMI_ENGINE_MQH
@@ -21,7 +21,7 @@ protected:
    double            m_decay;      // Precalculated (period - 1) / period
    double            m_inv_period; // Precalculated 1.0 / period
 
-   //--- Persistent State Buffers
+   //--- Persistent State Buffers (Chronological)
    double            m_pDM[], m_nDM[], m_TR[];
    double            m_smoothed_pdm[], m_smoothed_ndm[], m_smoothed_tr[];
 
@@ -50,9 +50,18 @@ public:
 //+------------------------------------------------------------------+
 CDMIEngine::CDMIEngine(void) :
    m_period(14),
-   m_decay(0.0),
-   m_inv_period(0.0)
+   m_decay(13.0 / 14.0),
+   m_inv_period(1.0 / 14.0)
   {
+   ArraySetAsSeries(m_pDM,          false);
+   ArraySetAsSeries(m_nDM,          false);
+   ArraySetAsSeries(m_TR,           false);
+   ArraySetAsSeries(m_smoothed_pdm, false);
+   ArraySetAsSeries(m_smoothed_ndm, false);
+   ArraySetAsSeries(m_smoothed_tr,  false);
+   ArraySetAsSeries(m_high,         false);
+   ArraySetAsSeries(m_low,          false);
+   ArraySetAsSeries(m_close,        false);
   }
 
 //+------------------------------------------------------------------+
@@ -74,47 +83,50 @@ void CDMIEngine::Calculate(const int rates_total, const int prev_calculated,
                            const double &low[], const double &close[],
                            double &pdi_buffer[], double &ndi_buffer[])
   {
-   if(rates_total < m_period)
+   if(rates_total <= m_period)
       return;
-
-// Safe allocation of destination arrays
-   if(ArraySize(pdi_buffer) != rates_total)
-     {
-      ArrayResize(pdi_buffer, rates_total);
-      ArraySetAsSeries(pdi_buffer, false);
-      ArrayInitialize(pdi_buffer, EMPTY_VALUE);
-     }
-   if(ArraySize(ndi_buffer) != rates_total)
-     {
-      ArrayResize(ndi_buffer, rates_total);
-      ArraySetAsSeries(ndi_buffer, false);
-      ArrayInitialize(ndi_buffer, EMPTY_VALUE);
-     }
 
    int start_index = (prev_calculated > 0) ? (prev_calculated - 1) : 0;
 
-// Resize Internal State Buffers
+// Safe allocation preserving recursive state registers across bar expansion
    if(ArraySize(m_pDM) != rates_total)
      {
-      ArrayResize(m_pDM,          rates_total);
-      ArraySetAsSeries(m_pDM,          false);
-      ArrayResize(m_nDM,          rates_total);
-      ArraySetAsSeries(m_nDM,          false);
-      ArrayResize(m_TR,           rates_total);
-      ArraySetAsSeries(m_TR,           false);
-      ArrayResize(m_smoothed_pdm, rates_total);
-      ArraySetAsSeries(m_smoothed_pdm, false);
-      ArrayResize(m_smoothed_ndm, rates_total);
-      ArraySetAsSeries(m_smoothed_ndm, false);
-      ArrayResize(m_smoothed_tr,  rates_total);
-      ArraySetAsSeries(m_smoothed_tr,  false);
+      int old_sz = ArraySize(m_pDM);
+      ArrayResize(m_pDM,          rates_total, 2048);
+      ArrayResize(m_nDM,          rates_total, 2048);
+      ArrayResize(m_TR,           rates_total, 2048);
+      ArrayResize(m_smoothed_pdm, rates_total, 2048);
+      ArrayResize(m_smoothed_ndm, rates_total, 2048);
+      ArrayResize(m_smoothed_tr,  rates_total, 2048);
+      ArrayResize(m_high,         rates_total, 2048);
+      ArrayResize(m_low,          rates_total, 2048);
+      ArrayResize(m_close,        rates_total, 2048);
 
-      ArrayResize(m_high,  rates_total);
-      ArraySetAsSeries(m_high,  false);
-      ArrayResize(m_low,   rates_total);
-      ArraySetAsSeries(m_low,   false);
-      ArrayResize(m_close, rates_total);
-      ArraySetAsSeries(m_close, false);
+      ArraySetAsSeries(m_pDM,          false);
+      ArraySetAsSeries(m_nDM,          false);
+      ArraySetAsSeries(m_TR,           false);
+      ArraySetAsSeries(m_smoothed_pdm, false);
+      ArraySetAsSeries(m_smoothed_ndm, false);
+      ArraySetAsSeries(m_smoothed_tr,  false);
+      ArraySetAsSeries(m_high,         false);
+      ArraySetAsSeries(m_low,          false);
+      ArraySetAsSeries(m_close,        false);
+
+      if(old_sz == 0 || prev_calculated == 0)
+        {
+         ArrayInitialize(m_smoothed_pdm, EMPTY_VALUE);
+         ArrayInitialize(m_smoothed_ndm, EMPTY_VALUE);
+         ArrayInitialize(m_smoothed_tr,  EMPTY_VALUE);
+        }
+      else
+        {
+         for(int k = old_sz; k < rates_total; k++)
+           {
+            m_smoothed_pdm[k] = EMPTY_VALUE;
+            m_smoothed_ndm[k] = EMPTY_VALUE;
+            m_smoothed_tr[k]  = EMPTY_VALUE;
+           }
+        }
      }
 
 // 1. Prepare Price Data
@@ -122,6 +134,13 @@ void CDMIEngine::Calculate(const int rates_total, const int prev_calculated,
 
 // 2. Calculate Raw Directional Movements and True Range
    int loop_start_dm = MathMax(1, start_index);
+   if(prev_calculated == 0)
+     {
+      m_pDM[0] = 0.0;
+      m_nDM[0] = 0.0;
+      m_TR[0]  = 0.0;
+     }
+
    for(int i = loop_start_dm; i < rates_total; i++)
      {
       double high_diff = m_high[i] - m_high[i - 1];
@@ -132,15 +151,27 @@ void CDMIEngine::Calculate(const int rates_total, const int prev_calculated,
       m_TR[i]  = MathMax(m_high[i], m_close[i - 1]) - MathMin(m_low[i], m_close[i - 1]);
      }
 
-// 3. Fused Smoothing & DI Calculation Pass (Combines Loops 3 & 4 into One Pass)
+// 3. Clear Pre-Warmup Output Zone on Cold Start
+   if(prev_calculated == 0)
+     {
+      int pre_limit = MathMin(m_period, rates_total);
+      for(int i = 0; i < pre_limit; i++)
+        {
+         pdi_buffer[i] = EMPTY_VALUE;
+         ndi_buffer[i] = EMPTY_VALUE;
+        }
+     }
+
+// 4. Fused Smoothing & DI Calculation Pass
    int loop_start_smooth = MathMax(m_period, start_index);
 
    for(int i = loop_start_smooth; i < rates_total; i++)
      {
-      if(i == m_period) // Initial Cumulative Baseline Sum
+      if(i == m_period || m_smoothed_tr[i - 1] == EMPTY_VALUE)
         {
          double sum_pdm = 0.0, sum_ndm = 0.0, sum_tr = 0.0;
-         for(int j = 1; j <= m_period; j++)
+         int win_start = i - m_period + 1;
+         for(int j = win_start; j <= i; j++)
            {
             sum_pdm += m_pDM[j];
             sum_ndm += m_nDM[j];
@@ -150,19 +181,18 @@ void CDMIEngine::Calculate(const int rates_total, const int prev_calculated,
          m_smoothed_ndm[i] = sum_ndm;
          m_smoothed_tr[i]  = sum_tr;
         }
-      else // Fast Hardware Multiplication (Zero Divisions in Loop)
+      else
         {
          m_smoothed_pdm[i] = m_smoothed_pdm[i - 1] * m_decay + m_pDM[i];
          m_smoothed_ndm[i] = m_smoothed_ndm[i - 1] * m_decay + m_nDM[i];
          m_smoothed_tr[i]  = m_smoothed_tr[i - 1]  * m_decay + m_TR[i];
         }
 
-      // Immediate Fused Normalization into DI Buffers
       double tr_val = m_smoothed_tr[i];
-      if(tr_val > 1.0e-9)
+      if(tr_val > 1.0e-12)
         {
-         pdi_buffer[i] = (m_smoothed_pdm[i] / tr_val) * 100.0;
-         ndi_buffer[i] = (m_smoothed_ndm[i] / tr_val) * 100.0;
+         pdi_buffer[i] = (100.0 * m_smoothed_pdm[i]) / tr_val;
+         ndi_buffer[i] = (100.0 * m_smoothed_ndm[i]) / tr_val;
         }
       else
         {
@@ -200,10 +230,16 @@ protected:
    virtual void           PrepareData(const int rates_total, const int start_index,
                                       const double &open[], const double &high[],
                                       const double &low[], const double &close[]) override;
+
+public:
+                     CDMIEngine_HA(void)
+     {
+      ArraySetAsSeries(m_ha_open, false);
+     }
   };
 
 //+------------------------------------------------------------------+
-//| Prepare Data (Heikin Ashi)                                       |
+//| Prepare Data (Heikin Ashi - Single Pass)                         |
 //+------------------------------------------------------------------+
 void CDMIEngine_HA::PrepareData(const int rates_total, const int start_index,
                                 const double &open[], const double &high[],
@@ -211,7 +247,7 @@ void CDMIEngine_HA::PrepareData(const int rates_total, const int start_index,
   {
    if(ArraySize(m_ha_open) != rates_total)
      {
-      ArrayResize(m_ha_open, rates_total);
+      ArrayResize(m_ha_open, rates_total, 2048);
       ArraySetAsSeries(m_ha_open, false);
      }
 
