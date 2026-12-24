@@ -3,7 +3,7 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "3.30" // Optimized: Precalculated RMA multipliers & bounds protection
+#property version     "3.40" // State-Safe Resize (2048 Reserve), Clean Warmup EMPTY_VALUE & 1e-12 Epsilon Guard
 
 #ifndef ADX_CALCULATOR_MQH
 #define ADX_CALCULATOR_MQH
@@ -43,8 +43,8 @@ public:
 CADXCalculator::CADXCalculator(void) :
    m_dmi_engine(NULL),
    m_adx_period(14),
-   m_adx_decay(0.0),
-   m_adx_inv_period(0.0)
+   m_adx_decay(13.0 / 14.0),
+   m_adx_inv_period(1.0 / 14.0)
   {
    ArraySetAsSeries(m_dx, false);
   }
@@ -54,7 +54,7 @@ CADXCalculator::CADXCalculator(void) :
 //+------------------------------------------------------------------+
 CADXCalculator::~CADXCalculator(void)
   {
-   if(CheckPointer(m_dmi_engine) != POINTER_INVALID)
+   if(CheckPointer(m_dmi_engine) != POINTER_INVALID && m_dmi_engine != NULL)
      {
       delete m_dmi_engine;
       m_dmi_engine = NULL;
@@ -66,7 +66,7 @@ CADXCalculator::~CADXCalculator(void)
 //+------------------------------------------------------------------+
 void CADXCalculator::CreateEngine(void)
   {
-   if(CheckPointer(m_dmi_engine) != POINTER_INVALID)
+   if(CheckPointer(m_dmi_engine) != POINTER_INVALID && m_dmi_engine != NULL)
      {
       delete m_dmi_engine;
       m_dmi_engine = NULL;
@@ -101,19 +101,19 @@ void CADXCalculator::Calculate(const int rates_total, const int prev_calculated,
    if(rates_total < m_adx_period * 2 || CheckPointer(m_dmi_engine) == POINTER_INVALID)
       return;
 
-// Safe allocation of destination array
-   if(ArraySize(adx_buffer) != rates_total)
-     {
-      ArrayResize(adx_buffer, rates_total);
-      ArraySetAsSeries(adx_buffer, false);
-      ArrayInitialize(adx_buffer, EMPTY_VALUE);
-     }
-
-// Resize internal DX buffer
+// Safe allocation of internal DX buffer preserving historical state
    if(ArraySize(m_dx) != rates_total)
      {
-      ArrayResize(m_dx, rates_total);
+      int old_sz = ArraySize(m_dx);
+      ArrayResize(m_dx, rates_total, 2048);
       ArraySetAsSeries(m_dx, false);
+      if(old_sz == 0 || prev_calculated == 0)
+         ArrayInitialize(m_dx, 0.0);
+      else
+        {
+         for(int k = old_sz; k < rates_total; k++)
+            m_dx[k] = 0.0;
+        }
      }
 
 // 1. Calculate DI values using Fused DMI Engine
@@ -125,20 +125,33 @@ void CADXCalculator::Calculate(const int rates_total, const int prev_calculated,
 
    for(int i = loop_start; i < rates_total; i++)
      {
-      double di_sum = pdi_buffer[i] + ndi_buffer[i];
-      if(di_sum > 1.0e-9)
-         m_dx[i] = (MathAbs(pdi_buffer[i] - ndi_buffer[i]) / di_sum) * 100.0;
-      else
+      double pdi = pdi_buffer[i];
+      double ndi = ndi_buffer[i];
+      if(pdi == EMPTY_VALUE || ndi == EMPTY_VALUE)
+        {
          m_dx[i] = 0.0;
+         continue;
+        }
+
+      double di_sum = pdi + ndi;
+      m_dx[i] = (di_sum > 1.0e-12) ? ((100.0 * MathAbs(pdi - ndi)) / di_sum) : 0.0;
      }
 
-// 3. Calculate ADX (Pipelined Wilder's RMA Smoothing on DX)
-   int adx_start      = m_adx_period * 2 - 1;
+// 3. Clear Pre-Warmup ADX Zone on Cold Start
+   int adx_start = m_adx_period * 2 - 1;
+   if(prev_calculated == 0)
+     {
+      int pre_limit = MathMin(adx_start, rates_total);
+      for(int i = 0; i < pre_limit; i++)
+         adx_buffer[i] = EMPTY_VALUE;
+     }
+
+// 4. Calculate ADX (Pipelined Wilder's RMA Smoothing on DX)
    int loop_start_adx = MathMax(adx_start, start_index);
 
    for(int i = loop_start_adx; i < rates_total; i++)
      {
-      if(i == adx_start)
+      if(i == adx_start || adx_buffer[i - 1] == EMPTY_VALUE)
         {
          double sum_dx = 0.0;
          for(int j = i - m_adx_period + 1; j <= i; j++)
@@ -161,7 +174,7 @@ class CADXCalculator_HA : public CADXCalculator
 protected:
    virtual void      CreateEngine(void) override
      {
-      if(CheckPointer(m_dmi_engine) != POINTER_INVALID)
+      if(CheckPointer(m_dmi_engine) != POINTER_INVALID && m_dmi_engine != NULL)
         {
          delete m_dmi_engine;
          m_dmi_engine = NULL;
