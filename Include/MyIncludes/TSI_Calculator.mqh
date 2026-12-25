@@ -4,7 +4,7 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "6.20" // Enterprise Refactor: Bounds safety & streamlined memory pipeline
+#property version     "6.30" // State-Safe 2048 Resize, Exact GetDrawBegin Chain (HMA/TEMA Safe) & 1e-12 Guard
 #property description "High-performance calculation engine for True Strength Index (TSI)."
 
 #ifndef TSI_CALCULATOR_MQH
@@ -34,7 +34,7 @@ protected:
    //--- Composition Engine
    CHeikinAshi_Calculator    m_ha_engine;
 
-   //--- Persistent State Buffers
+   //--- Persistent State Buffers (Chronological)
    double                    m_price[];
    double                    m_vol_buf[];
    double                    m_mtm[], m_abs_mtm[];
@@ -52,7 +52,7 @@ protected:
    void                      ExecuteCalculation(const int rates_total, const int prev_calculated,
          const double &open[], const double &high[],
          const double &low[], const double &close[],
-         const bool use_volume,
+         const bool use_volume, const bool write_tsi_sig,
          double &tsi_out[], double &signal_out[], double &osc_out[]);
 
 public:
@@ -65,12 +65,12 @@ public:
                                   const int signal_p, const ENUM_MA_TYPE signal_ma,
                                   const ENUM_APPLIED_PRICE_HA_ALL price_source);
 
-   //--- Legacy Compatible Init (6 Parameters)
+   //--- Legacy Compatible Init (6 Parameters - Preserves m_source_price for _HA Subclass)
    bool                      Init(const int slow_p, const ENUM_MA_TYPE slow_ma,
                                   const int fast_p, const ENUM_MA_TYPE fast_ma,
                                   const int signal_p, const ENUM_MA_TYPE signal_ma)
      {
-      return Init(slow_p, slow_ma, fast_p, fast_ma, signal_p, signal_ma, PRICE_CLOSE_STD);
+      return Init(slow_p, slow_ma, fast_p, fast_ma, signal_p, signal_ma, m_source_price);
      }
 
    //--- Calculation Without Volume
@@ -79,7 +79,7 @@ public:
                                        const double &low[], const double &close[],
                                        double &tsi_out[], double &signal_out[], double &osc_out[])
      {
-      ExecuteCalculation(rates_total, prev_calculated, open, high, low, close, false, tsi_out, signal_out, osc_out);
+      ExecuteCalculation(rates_total, prev_calculated, open, high, low, close, false, true, tsi_out, signal_out, osc_out);
      }
 
    //--- Calculation With Long Volume Array (Supports VWMA)
@@ -113,10 +113,12 @@ public:
          const double &low[], const double &close[],
          double &osc_out[]);
 
-   int                       GetPeriodSlow(void) const   { return m_slow_p; }
-   int                       GetPeriodFast(void) const   { return m_fast_p; }
-   int                       GetPeriodSignal(void) const { return m_signal_p; }
-   int                       GetRequiredWarmup(void) const { return m_slow_p + m_fast_p + m_signal_p; }
+   int                       GetPeriodSlow(void)     const { return m_slow_p; }
+   int                       GetPeriodFast(void)     const { return m_fast_p; }
+   int                       GetPeriodSignal(void)   const { return m_signal_p; }
+   int                       GetTSIStart(void)       const { return 1 + m_slow_mtm_engine.GetDrawBegin() + m_fast_mtm_engine.GetDrawBegin(); }
+   int                       GetOscStart(void)       const { return GetTSIStart() + m_signal_ma_engine.GetDrawBegin(); }
+   int                       GetRequiredWarmup(void) const { return GetOscStart() + 1; }
   };
 
 //+------------------------------------------------------------------+
@@ -173,7 +175,7 @@ bool CTSICalculator::Init(const int slow_p, const ENUM_MA_TYPE slow_ma,
   }
 
 //+------------------------------------------------------------------+
-//| Prepare Price Series (Standard / Heikin Ashi)                    |
+//| Prepare Price Series (Standard / Single-Pass Heikin Ashi)        |
 //+------------------------------------------------------------------+
 bool CTSICalculator::PreparePriceSeries(const int rates_total, const int start_index,
                                         const double &open[], const double &high[],
@@ -181,7 +183,7 @@ bool CTSICalculator::PreparePriceSeries(const int rates_total, const int start_i
   {
    if(ArraySize(m_price) != rates_total)
      {
-      ArrayResize(m_price, rates_total);
+      ArrayResize(m_price, rates_total, 2048);
       ArraySetAsSeries(m_price, false);
      }
 
@@ -191,13 +193,13 @@ bool CTSICalculator::PreparePriceSeries(const int rates_total, const int start_i
      {
       if(ArraySize(m_ha_open) != rates_total)
         {
-         ArrayResize(m_ha_open,  rates_total);
+         ArrayResize(m_ha_open,  rates_total, 2048);
+         ArrayResize(m_ha_high,  rates_total, 2048);
+         ArrayResize(m_ha_low,   rates_total, 2048);
+         ArrayResize(m_ha_close, rates_total, 2048);
          ArraySetAsSeries(m_ha_open,  false);
-         ArrayResize(m_ha_high,  rates_total);
          ArraySetAsSeries(m_ha_high,  false);
-         ArrayResize(m_ha_low,   rates_total);
          ArraySetAsSeries(m_ha_low,   false);
-         ArrayResize(m_ha_close, rates_total);
          ArraySetAsSeries(m_ha_close, false);
         }
 
@@ -221,7 +223,7 @@ bool CTSICalculator::PreparePriceSeries(const int rates_total, const int start_i
                m_price[i] = (m_ha_high[i] + m_ha_low[i]) * 0.5;
                break;
             case PRICE_HA_TYPICAL:
-               m_price[i] = (m_ha_high[i] + m_ha_low[i] + m_ha_close[i]) / 3.0;
+               m_price[i] = (m_ha_high[i] + m_ha_low[i] + m_ha_close[i]) * 0.3333333333333333;
                break;
             case PRICE_HA_WEIGHTED:
                m_price[i] = (m_ha_high[i] + m_ha_low[i] + 2.0 * m_ha_close[i]) * 0.25;
@@ -252,7 +254,7 @@ bool CTSICalculator::PreparePriceSeries(const int rates_total, const int start_i
                m_price[i] = (high[i] + low[i]) * 0.5;
                break;
             case PRICE_TYPICAL_STD:
-               m_price[i] = (high[i] + low[i] + close[i]) / 3.0;
+               m_price[i] = (high[i] + low[i] + close[i]) * 0.3333333333333333;
                break;
             case PRICE_WEIGHTED_STD:
                m_price[i] = (high[i] + low[i] + 2.0 * close[i]) * 0.25;
@@ -277,18 +279,18 @@ void CTSICalculator::Calculate(const int rates_total, const int prev_calculated,
                                const long &volume[],
                                double &tsi_out[], double &signal_out[], double &osc_out[])
   {
-   int start_index = (prev_calculated == 0) ? 0 : prev_calculated - 1;
+   int start_index = (prev_calculated == 0) ? 0 : (prev_calculated - 1);
 
    if(ArraySize(m_vol_buf) != rates_total)
      {
-      ArrayResize(m_vol_buf, rates_total);
+      ArrayResize(m_vol_buf, rates_total, 2048);
       ArraySetAsSeries(m_vol_buf, false);
      }
 
    for(int j = start_index; j < rates_total; j++)
       m_vol_buf[j] = (volume[j] < 1) ? 1.0 : (double)volume[j];
 
-   ExecuteCalculation(rates_total, prev_calculated, open, high, low, close, true, tsi_out, signal_out, osc_out);
+   ExecuteCalculation(rates_total, prev_calculated, open, high, low, close, true, true, tsi_out, signal_out, osc_out);
   }
 
 //+------------------------------------------------------------------+
@@ -300,18 +302,18 @@ void CTSICalculator::Calculate(const int rates_total, const int prev_calculated,
                                const double &volume[],
                                double &tsi_out[], double &signal_out[], double &osc_out[])
   {
-   int start_index = (prev_calculated == 0) ? 0 : prev_calculated - 1;
+   int start_index = (prev_calculated == 0) ? 0 : (prev_calculated - 1);
 
    if(ArraySize(m_vol_buf) != rates_total)
      {
-      ArrayResize(m_vol_buf, rates_total);
+      ArrayResize(m_vol_buf, rates_total, 2048);
       ArraySetAsSeries(m_vol_buf, false);
      }
 
    for(int j = start_index; j < rates_total; j++)
       m_vol_buf[j] = (volume[j] < 1.0) ? 1.0 : volume[j];
 
-   ExecuteCalculation(rates_total, prev_calculated, open, high, low, close, true, tsi_out, signal_out, osc_out);
+   ExecuteCalculation(rates_total, prev_calculated, open, high, low, close, true, true, tsi_out, signal_out, osc_out);
   }
 
 //+------------------------------------------------------------------+
@@ -320,58 +322,65 @@ void CTSICalculator::Calculate(const int rates_total, const int prev_calculated,
 void CTSICalculator::ExecuteCalculation(const int rates_total, const int prev_calculated,
                                         const double &open[], const double &high[],
                                         const double &low[], const double &close[],
-                                        const bool use_volume,
+                                        const bool use_volume, const bool write_tsi_sig,
                                         double &tsi_out[], double &signal_out[], double &osc_out[])
   {
-   int warmup = GetRequiredWarmup();
-   if(rates_total <= warmup)
-      return;
+   int offset2   = 1 + m_slow_mtm_engine.GetDrawBegin();
+   int tsi_start = offset2 + m_fast_mtm_engine.GetDrawBegin();
+   int osc_start = tsi_start + m_signal_ma_engine.GetDrawBegin();
 
-// Safe allocation of destination arrays
-   if(ArraySize(tsi_out) != rates_total)
-     {
-      ArrayResize(tsi_out, rates_total);
-      ArraySetAsSeries(tsi_out, false);
-      ArrayInitialize(tsi_out, EMPTY_VALUE);
-     }
-   if(ArraySize(signal_out) != rates_total)
-     {
-      ArrayResize(signal_out, rates_total);
-      ArraySetAsSeries(signal_out, false);
-      ArrayInitialize(signal_out, EMPTY_VALUE);
-     }
-   if(ArraySize(osc_out) != rates_total)
-     {
-      ArrayResize(osc_out, rates_total);
-      ArraySetAsSeries(osc_out, false);
-      ArrayInitialize(osc_out, 0.0);
-     }
+   if(rates_total <= osc_start)
+      return;
 
    int start_index = (prev_calculated == 0) ? 0 : (prev_calculated - 1);
 
-// Resize internal buffers
-   if(ArraySize(m_price) != rates_total)
+// State-safe allocation of internal buffers (preserves recursive MA history)
+   if(ArraySize(m_mtm) != rates_total)
      {
-      ArrayResize(m_price,           rates_total);
-      ArraySetAsSeries(m_price,           false);
-      ArrayResize(m_mtm,             rates_total);
+      int old_sz = ArraySize(m_mtm);
+      ArrayResize(m_mtm,             rates_total, 2048);
+      ArrayResize(m_abs_mtm,         rates_total, 2048);
+      ArrayResize(m_ema1_mtm,        rates_total, 2048);
+      ArrayResize(m_ema1_abs,        rates_total, 2048);
+      ArrayResize(m_ema2_mtm,        rates_total, 2048);
+      ArrayResize(m_ema2_abs,        rates_total, 2048);
+      ArrayResize(m_tsi_internal,    rates_total, 2048);
+      ArrayResize(m_signal_internal, rates_total, 2048);
+      ArrayResize(m_osc_internal,    rates_total, 2048);
+
       ArraySetAsSeries(m_mtm,             false);
-      ArrayResize(m_abs_mtm,         rates_total);
       ArraySetAsSeries(m_abs_mtm,         false);
-      ArrayResize(m_ema1_mtm,        rates_total);
       ArraySetAsSeries(m_ema1_mtm,        false);
-      ArrayResize(m_ema1_abs,        rates_total);
       ArraySetAsSeries(m_ema1_abs,        false);
-      ArrayResize(m_ema2_mtm,        rates_total);
       ArraySetAsSeries(m_ema2_mtm,        false);
-      ArrayResize(m_ema2_abs,        rates_total);
       ArraySetAsSeries(m_ema2_abs,        false);
-      ArrayResize(m_tsi_internal,    rates_total);
       ArraySetAsSeries(m_tsi_internal,    false);
-      ArrayResize(m_signal_internal, rates_total);
       ArraySetAsSeries(m_signal_internal, false);
-      ArrayResize(m_osc_internal,    rates_total);
       ArraySetAsSeries(m_osc_internal,    false);
+
+      if(old_sz == 0 || prev_calculated == 0)
+        {
+         ArrayInitialize(m_ema1_mtm,        EMPTY_VALUE);
+         ArrayInitialize(m_ema1_abs,        EMPTY_VALUE);
+         ArrayInitialize(m_ema2_mtm,        EMPTY_VALUE);
+         ArrayInitialize(m_ema2_abs,        EMPTY_VALUE);
+         ArrayInitialize(m_tsi_internal,    EMPTY_VALUE);
+         ArrayInitialize(m_signal_internal, EMPTY_VALUE);
+         ArrayInitialize(m_osc_internal,    EMPTY_VALUE);
+        }
+      else
+        {
+         for(int k = old_sz; k < rates_total; k++)
+           {
+            m_ema1_mtm[k]        = EMPTY_VALUE;
+            m_ema1_abs[k]        = EMPTY_VALUE;
+            m_ema2_mtm[k]        = EMPTY_VALUE;
+            m_ema2_abs[k]        = EMPTY_VALUE;
+            m_tsi_internal[k]    = EMPTY_VALUE;
+            m_signal_internal[k] = EMPTY_VALUE;
+            m_osc_internal[k]    = EMPTY_VALUE;
+           }
+        }
      }
 
    if(!PreparePriceSeries(rates_total, start_index, open, high, low, close))
@@ -388,7 +397,7 @@ void CTSICalculator::ExecuteCalculation(const int rates_total, const int prev_ca
 
    for(int i = loop_start; i < rates_total; i++)
      {
-      double diff = m_price[i] - m_price[i - 1];
+      double diff  = m_price[i] - m_price[i - 1];
       m_mtm[i]     = diff;
       m_abs_mtm[i] = MathAbs(diff);
      }
@@ -405,8 +414,7 @@ void CTSICalculator::ExecuteCalculation(const int rates_total, const int prev_ca
       m_slow_abs_engine.CalculateOnArray(rates_total, prev_calculated, m_abs_mtm, m_ema1_abs, 1);
      }
 
-// 3. Second Smoothing (Fast MA on Smoothed Momentum)
-   int offset2 = m_slow_p;
+// 3. Second Smoothing (Fast MA on Smoothed Momentum, Exact DrawBegin Offset)
    if(use_volume)
      {
       m_fast_mtm_engine.CalculateOnArray(rates_total, prev_calculated, m_ema1_mtm, m_vol_buf, m_ema2_mtm, offset2);
@@ -418,48 +426,87 @@ void CTSICalculator::ExecuteCalculation(const int rates_total, const int prev_ca
       m_fast_abs_engine.CalculateOnArray(rates_total, prev_calculated, m_ema1_abs, m_ema2_abs, offset2);
      }
 
-// 4. Calculate True Strength Index (TSI)
-   int tsi_start = m_slow_p + m_fast_p - 1;
-   int loop_start_tsi = MathMax(tsi_start, start_index);
-
-   for(int i = loop_start_tsi; i < rates_total; i++)
+// 4. Clear Pre-Warmup Outputs on Cold Start
+   if(prev_calculated == 0)
      {
-      if(m_ema2_abs[i] > 1.0e-9)
-         m_tsi_internal[i] = (m_ema2_mtm[i] / m_ema2_abs[i]) * 100.0;
-      else
-         m_tsi_internal[i] = 0.0;
+      int pre_tsi = MathMin(tsi_start, rates_total);
+      for(int i = 0; i < pre_tsi; i++)
+        {
+         m_tsi_internal[i] = EMPTY_VALUE;
+         if(write_tsi_sig)
+            tsi_out[i] = EMPTY_VALUE;
+        }
+
+      int pre_osc = MathMin(osc_start, rates_total);
+      for(int i = 0; i < pre_osc; i++)
+        {
+         m_signal_internal[i] = EMPTY_VALUE;
+         m_osc_internal[i]    = EMPTY_VALUE;
+         osc_out[i]           = EMPTY_VALUE;
+         if(write_tsi_sig)
+            signal_out[i] = EMPTY_VALUE;
+        }
      }
 
-// 5. Calculate Signal Line
+// 5. Calculate True Strength Index (TSI)
+   int loop_start_tsi = MathMax(tsi_start, start_index);
+   for(int i = loop_start_tsi; i < rates_total; i++)
+     {
+      double ema_m = m_ema2_mtm[i];
+      double ema_a = m_ema2_abs[i];
+
+      if(ema_m == EMPTY_VALUE || ema_a == EMPTY_VALUE)
+        {
+         m_tsi_internal[i] = EMPTY_VALUE;
+        }
+      else
+         if(ema_a > 1.0e-12)
+           {
+            m_tsi_internal[i] = (100.0 * ema_m) / ema_a;
+           }
+         else
+           {
+            m_tsi_internal[i] = 0.0;
+           }
+
+      if(write_tsi_sig)
+         tsi_out[i] = m_tsi_internal[i];
+     }
+
+// 6. Calculate Signal Line
    if(use_volume)
       m_signal_ma_engine.CalculateOnArray(rates_total, prev_calculated, m_tsi_internal, m_vol_buf, m_signal_internal, tsi_start);
    else
       m_signal_ma_engine.CalculateOnArray(rates_total, prev_calculated, m_tsi_internal, m_signal_internal, tsi_start);
 
-// 6. Calculate Oscillator Difference & Unified Output Mapping
-   int osc_start = tsi_start + m_signal_p - 1;
+// 7. Calculate Oscillator Difference & Unified Output Mapping
    int loop_start_osc = MathMax(osc_start, start_index);
-
    for(int i = loop_start_osc; i < rates_total; i++)
      {
-      m_osc_internal[i] = m_tsi_internal[i] - m_signal_internal[i];
+      double t_val = m_tsi_internal[i];
+      double s_val = m_signal_internal[i];
 
-      tsi_out[i]    = m_tsi_internal[i];
-      signal_out[i] = m_signal_internal[i];
-      osc_out[i]    = m_osc_internal[i];
+      if(t_val != EMPTY_VALUE && s_val != EMPTY_VALUE)
+         m_osc_internal[i] = t_val - s_val;
+      else
+         m_osc_internal[i] = EMPTY_VALUE;
+
+      osc_out[i] = m_osc_internal[i];
+      if(write_tsi_sig)
+         signal_out[i] = s_val;
      }
   }
 
 //+------------------------------------------------------------------+
-//| Calculate Oscillator Only                                        |
+//| Calculate Oscillator Only (Zero Bound-Buffer Side Effects)       |
 //+------------------------------------------------------------------+
 void CTSICalculator::CalculateOscillatorOnly(const int rates_total, const int prev_calculated,
       const double &open[], const double &high[],
       const double &low[], const double &close[],
       double &osc_out[])
   {
-   double dummy_tsi[], dummy_signal[];
-   Calculate(rates_total, prev_calculated, open, high, low, close, dummy_tsi, dummy_signal, osc_out);
+   double dummy_tsi[1], dummy_signal[1];
+   ExecuteCalculation(rates_total, prev_calculated, open, high, low, close, false, false, dummy_tsi, dummy_signal, osc_out);
   }
 
 //+==================================================================+
