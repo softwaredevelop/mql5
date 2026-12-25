@@ -3,8 +3,8 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "4.00" // Enterprise Apex: Atomic CopyRates, Two-Pointer O(N) MTF, Lazy VWMA & Strict Level Guards
-#property description "Barbara Star's DMI Stochastic Oscillator with Two-Pointer MTF Fast-Path."
+#property version     "4.10" // Added Central CDivergenceEngine (%K), InpInstanceID Isolation & Polarity Guard
+#property description "Barbara Star's DMI Stochastic Oscillator with Two-Pointer MTF Fast-Path & Non-Repainting Divergences."
 #property description "Combines Directional Movement with Stochastic normalization & Standard / Heikin Ashi support."
 
 #property indicator_separate_window
@@ -30,42 +30,62 @@
 
 //--- Included Engines & Core Tools
 #include <MyIncludes\DMIStochastic_Calculator.mqh>
+#include <MyIncludes\Divergence_Engine.mqh>
 #include <MyIncludes\DataSync_Tools.mqh>
 
 //--- Input Parameters ---
 input group "=== Timeframe Settings ==="
-input ENUM_TIMEFRAMES    InpTimeframe     = PERIOD_CURRENT;      // Calculation Timeframe (Current or HTF)
+input ENUM_TIMEFRAMES      InpTimeframe          = PERIOD_CURRENT;    // Calculation Timeframe (Current or HTF)
+input int                  InpInstanceID         = 1;                 // Unique Indicator Instance ID
 
 input group "=== DMI & Stochastic Settings ==="
-input ENUM_CANDLE_SOURCE InpCandleSource  = CANDLE_STANDARD;     // Candle Source (Standard / HA)
-input ENUM_DMI_OSC_TYPE  InpOscType       = OSC_PDI_MINUS_NDI;   // Oscillator Formula (+DI - -DI)
-input int                InpDMIPeriod     = 10;                  // DMI Smoothing Period
-input int                InpFastKPeriod   = 10;                  // Stochastic %K Lookback Period
-input int                InpSlowKPeriod   = 3;                   // Stochastic %K Slowing Period
-input ENUM_MA_TYPE       InpStochMethod   = SMA;                 // Smoothing Method for %K
-input int                InpSmoothPeriod  = 3;                   // Stochastic %D Period (Signal)
-input ENUM_MA_TYPE       InpSignalMethod  = SMA;                 // Smoothing Method for %D
+input ENUM_CANDLE_SOURCE   InpCandleSource       = CANDLE_STANDARD;   // Candle Source (Standard / HA)
+input ENUM_DMI_OSC_TYPE    InpOscType            = OSC_PDI_MINUS_NDI; // Oscillator Formula (+DI - -DI)
+input int                  InpDMIPeriod          = 10;                // DMI Smoothing Period
+input int                  InpFastKPeriod        = 10;                // Stochastic %K Lookback Period
+input int                  InpSlowKPeriod        = 3;                 // Stochastic %K Slowing Period
+input ENUM_MA_TYPE         InpStochMethod        = SMA;               // Smoothing Method for %K
+input int                  InpSmoothPeriod       = 3;                 // Stochastic %D Period (Signal)
+input ENUM_MA_TYPE         InpSignalMethod       = SMA;               // Smoothing Method for %D
 
 //+------------------------------------------------------------------+
 //|                                                                  |
 //+------------------------------------------------------------------+
 input group "=== Indicator Levels (0-100 Range) ==="
-input double             InpLevelExtrHigh = 90.0;                // Extreme Overbought Level
-input double             InpLevelHigh     = 80.0;                // Overbought Warning Level
-input double             InpLevelMid      = 50.0;                // Equilibrium Level
-input double             InpLevelLow      = 20.0;                // Oversold Warning Level
-input double             InpLevelExtrLow  = 10.0;                // Extreme Oversold Level
-input color              InpLevelColor    = clrSilver;           // Level Lines Color
-input ENUM_LINE_STYLE    InpLevelStyle    = STYLE_DOT;           // Level Lines Style
+input double               InpLevelExtrHigh      = 90.0;              // Extreme Overbought Level
+input double               InpLevelHigh          = 80.0;              // Overbought Warning Level
+input double               InpLevelMid           = 50.0;              // Equilibrium Level
+input double               InpLevelLow           = 20.0;              // Oversold Warning Level
+input double               InpLevelExtrLow       = 10.0;              // Extreme Oversold Level
+input color                InpLevelColor         = clrSilver;         // Level Lines Color
+input ENUM_LINE_STYLE      InpLevelStyle         = STYLE_DOT;         // Level Lines Style
+
+input group "=== Divergence Engine Settings ==="
+input bool                 InpEnableDivergence   = true;              // Enable Divergence Scanner (on %K)
+input ENUM_DIV_FILTER_MODE InpDivMode            = DIV_FILTER_BOTH;   // Divergence Mode (Regular, Hidden, Both)
+input int                  InpPivotLeftBars      = 5;                 // Pivot Left Confirmation Bars
+input int                  InpPivotRightBars     = 3;                 // Pivot Right Confirmation Bars
+input int                  InpMinDistance        = 5;                 // Min Pivot Distance (Bars)
+input int                  InpMaxDistance        = 80;                // Max Pivot Distance (Bars)
+input bool                 InpDrawSubwindowLines = true;              // Draw Divergence Lines on Subwindow
+input bool                 InpDrawMainChartLines = true;              // Draw Divergence Lines on Main Price Chart
+
+input group "=== Divergence Visual Settings ==="
+input color                InpColorRegBull       = clrMediumSeaGreen; // Regular Bullish Divergence Color
+input color                InpColorRegBear       = clrCrimson;        // Regular Bearish Divergence Color
+input color                InpColorHidBull       = clrDodgerBlue;     // Hidden Bullish Divergence Color
+input color                InpColorHidBear       = clrOrangeRed;      // Hidden Bearish Divergence Color
+input int                  InpDivLineWidth       = 1;                 // Divergence Line Width
+input ENUM_LINE_STYLE      InpDivLineStyle       = STYLE_DOT;         // Divergence Line Style
 
 input group "=== Visual Settings ==="
-input color              InpColorK        = clrDodgerBlue;       // %K Line Color
-input ENUM_LINE_STYLE    InpStyleK        = STYLE_SOLID;         // %K Line Style
-input int                InpWidthK        = 2;                   // %K Line Width
+input color                InpColorK             = clrDodgerBlue;     // %K Line Color
+input ENUM_LINE_STYLE      InpStyleK             = STYLE_SOLID;       // %K Line Style
+input int                  InpWidthK             = 2;                 // %K Line Width
 
-input color              InpColorD        = clrCoral;            // %D Line Color
-input ENUM_LINE_STYLE    InpStyleD        = STYLE_SOLID;         // %D Line Style
-input int                InpWidthD        = 1;                   // %D Line Width
+input color                InpColorD             = clrCoral;          // %D Line Color
+input ENUM_LINE_STYLE      InpStyleD             = STYLE_SOLID;       // %D Line Style
+input int                  InpWidthD             = 1;                 // %D Line Width
 
 //--- Indicator Buffers ---
 double    BufferK[];
@@ -79,25 +99,151 @@ datetime  h_time[];
 
 //--- Global Objects & State Management ---
 CDMIStochasticCalculator *g_calculator = NULL;
+CDivergenceEngine         g_divergence_engine;
 
-bool            g_is_mtf_mode   = false;
+string          g_indicator_shortname = "";
+string          g_prefix              = "";
+bool            g_is_mtf_mode         = false;
 ENUM_TIMEFRAMES g_calc_timeframe;
-bool            g_need_volume   = false;
-bool            g_data_ready    = false;
-bool            g_data_synced   = false;
-int             g_htf_count     = 0;
-datetime        g_last_htf_time = 0;
+bool            g_need_volume         = false;
+bool            g_div_active          = false;
+bool            g_data_ready          = false;
+bool            g_data_synced         = false;
+int             g_htf_count           = 0;
+datetime        g_last_htf_time       = 0;
+datetime        g_first_htf_time      = 0;
+bool            g_divergences_ready   = false;
+
+//+------------------------------------------------------------------+
+//| Helper: Draw / Upsert Divergence Trendline                       |
+//+------------------------------------------------------------------+
+void DrawDivergenceLine(const string name, const int window,
+                        const datetime t1, const double val1,
+                        const datetime t2, const double val2,
+                        const color c, const ENUM_LINE_STYLE style, const int width)
+  {
+   string obj_name = g_prefix + name;
+   if(ObjectFind(0, obj_name) < 0)
+     {
+      ObjectCreate(0, obj_name, OBJ_TREND, window, t1, val1, t2, val2);
+      ObjectSetInteger(0, obj_name, OBJPROP_RAY_RIGHT,  false);
+      ObjectSetInteger(0, obj_name, OBJPROP_SELECTABLE, false);
+      ObjectSetInteger(0, obj_name, OBJPROP_SELECTED,   false);
+      ObjectSetInteger(0, obj_name, OBJPROP_HIDDEN,     true);
+      ObjectSetInteger(0, obj_name, OBJPROP_BACK,       true);
+     }
+   else
+     {
+      ObjectMove(0, obj_name, 0, t1, val1);
+      ObjectMove(0, obj_name, 1, t2, val2);
+     }
+
+   ObjectSetInteger(0, obj_name, OBJPROP_COLOR, c);
+   ObjectSetInteger(0, obj_name, OBJPROP_STYLE, style);
+   ObjectSetInteger(0, obj_name, OBJPROP_WIDTH, width);
+  }
+
+//+------------------------------------------------------------------+
+//| Helper: Locate Current Indicator's Exact Subwindow               |
+//+------------------------------------------------------------------+
+int GetSubwindow(void)
+  {
+   int subwin = ChartWindowFind();
+   if(subwin < 0 && g_indicator_shortname != "")
+      subwin = ChartWindowFind(0, g_indicator_shortname);
+   return subwin;
+  }
+
+//+------------------------------------------------------------------+
+//| Helper: Scan Closed Bars via CDivergenceEngine & Draw Lines      |
+//+------------------------------------------------------------------+
+bool ProcessAndDrawDivergences(const int start_bar, const int total_bars,
+                               const datetime &time_arr[], const double &high_arr[],
+                               const double &low_arr[], const double &osc_arr[])
+  {
+   if(!g_div_active)
+      return true;
+
+   int subwin = -1;
+   if(InpDrawSubwindowLines)
+     {
+      subwin = GetSubwindow();
+      if(subwin <= 0)
+         return false;
+     }
+
+   bool drew_any = false;
+
+   for(int i = start_bar; i < total_bars - 1; i++)
+     {
+      SDivergenceEvent div_event;
+      if(g_divergence_engine.ProcessBar(i, total_bars, time_arr, high_arr, low_arr, osc_arr, div_event))
+        {
+         color  line_color = clrGray;
+         string type_str   = "";
+
+         switch(div_event.type)
+           {
+            case DIV_REGULAR_BULLISH:
+               line_color = InpColorRegBull;
+               type_str   = "RegBull";
+               break;
+            case DIV_REGULAR_BEARISH:
+               line_color = InpColorRegBear;
+               type_str   = "RegBear";
+               break;
+            case DIV_HIDDEN_BULLISH:
+               line_color = InpColorHidBull;
+               type_str   = "HidBull";
+               break;
+            case DIV_HIDDEN_BEARISH:
+               line_color = InpColorHidBear;
+               type_str   = "HidBear";
+               break;
+            default:
+               break;
+           }
+
+         string tag = StringFormat("%s_%I64d", type_str, (long)div_event.curr_pivot.time);
+
+         if(InpDrawSubwindowLines && subwin > 0)
+           {
+            DrawDivergenceLine("Osc_" + tag, subwin,
+                               div_event.prev_pivot.time, div_event.prev_pivot.osc_value,
+                               div_event.curr_pivot.time, div_event.curr_pivot.osc_value,
+                               line_color, InpDivLineStyle, InpDivLineWidth);
+            drew_any = true;
+           }
+
+         if(InpDrawMainChartLines)
+           {
+            DrawDivergenceLine("Price_" + tag, 0,
+                               div_event.prev_pivot.time, div_event.prev_pivot.price,
+                               div_event.curr_pivot.time, div_event.curr_pivot.price,
+                               line_color, InpDivLineStyle, InpDivLineWidth);
+            drew_any = true;
+           }
+        }
+     }
+
+   if(drew_any)
+      ChartRedraw(0);
+
+   return true;
+  }
 
 //+------------------------------------------------------------------+
 //| Custom Indicator Initialization                                  |
 //+------------------------------------------------------------------+
 int OnInit()
   {
-   g_data_ready    = false;
-   g_data_synced   = false;
-   g_htf_count     = 0;
-   g_last_htf_time = 0;
-   g_need_volume   = (InpStochMethod == VWMA || InpSignalMethod == VWMA);
+   g_data_ready        = false;
+   g_data_synced       = false;
+   g_htf_count         = 0;
+   g_last_htf_time     = 0;
+   g_first_htf_time    = 0;
+   g_divergences_ready = false;
+   g_need_volume       = (InpStochMethod == VWMA || InpSignalMethod == VWMA);
 
 // 1. Resolve Timeframe and Validate Direction
    g_calc_timeframe = InpTimeframe;
@@ -112,14 +258,24 @@ int OnInit()
      }
    g_is_mtf_mode = (g_calc_timeframe > Period());
 
-// 2. Validate Core Inputs
-   if(InpDMIPeriod < 1 || InpFastKPeriod < 1 || InpSlowKPeriod < 1 || InpSmoothPeriod < 1)
+// 2. Validate Core, Instance & Divergence Inputs
+   if(InpDMIPeriod < 1 || InpFastKPeriod < 1 || InpSlowKPeriod < 1 || InpSmoothPeriod < 1 ||
+      InpInstanceID < 1 || InpPivotLeftBars < 1 || InpPivotRightBars < 1 ||
+      InpMinDistance < 2 || InpMaxDistance <= InpMinDistance)
      {
-      Print("Critical Error: All DMI and Stochastic periods must be >= 1.");
+      Print("Critical Error: Invalid DMI Stochastic, Instance ID, or Divergence parameters.");
       return INIT_PARAMETERS_INCORRECT;
      }
 
-// 3. Bind Output Buffers (No manual ArrayInitialize on bound buffers)
+// Polarity Shield: Inverted oscillator (-DI - +DI) violates standard price/oscillator divergence polarity
+   g_div_active = InpEnableDivergence;
+   if(g_div_active && InpOscType == OSC_NDI_MINUS_PDI)
+     {
+      Print("DMIStochastic_Pro Warning: Divergence scanner disabled automatically in OSC_NDI_MINUS_PDI (inverted polarity) mode.");
+      g_div_active = false;
+     }
+
+// 3. Bind Output Buffers
    SetIndexBuffer(0, BufferK, INDICATOR_DATA);
    SetIndexBuffer(1, BufferD, INDICATOR_DATA);
 
@@ -160,7 +316,7 @@ int OnInit()
       IndicatorSetInteger(INDICATOR_LEVELWIDTH, lvl, 1);
      }
 
-// 5. Initialize Core Calculator Engine
+// 5. Initialize Core Calculator & Divergence Engine
    if(InpCandleSource == CANDLE_HEIKIN_ASHI)
       g_calculator = new CDMIStochasticCalculator_HA();
    else
@@ -173,20 +329,35 @@ int OnInit()
       return INIT_FAILED;
      }
 
+   if(g_div_active)
+      g_divergence_engine.Init(InpPivotLeftBars, InpPivotRightBars, InpMinDistance, InpMaxDistance, InpDivMode);
+
    PlotIndexSetInteger(0, PLOT_DRAW_BEGIN, g_is_mtf_mode ? 0 : g_calculator.GetDrawBeginK());
    PlotIndexSetInteger(1, PLOT_DRAW_BEGIN, g_is_mtf_mode ? 0 : g_calculator.GetDrawBeginD());
 
-   string ha_tag     = (InpCandleSource == CANDLE_HEIKIN_ASHI) ? " HA" : "";
-   string tf_str     = g_is_mtf_mode ? (" [" + EnumToString(g_calc_timeframe) + "]") : "";
-   string short_name = StringFormat("DMI Stoch%s%s(%d,%d,%d,%d)",
-                                    ha_tag, tf_str,
-                                    InpDMIPeriod, InpFastKPeriod, InpSlowKPeriod, InpSmoothPeriod);
-   IndicatorSetString(INDICATOR_SHORTNAME, short_name);
+// 6. Deterministic Multi-Instance Shortname & Object Prefix
+   string ha_tag   = (InpCandleSource == CANDLE_HEIKIN_ASHI) ? " HA" : "";
+   string tf_str   = g_is_mtf_mode ? (" [" + EnumToString(g_calc_timeframe) + "]") : "";
+   string inst_str = (InpInstanceID > 1) ? StringFormat(" #%d", InpInstanceID) : "";
+   g_indicator_shortname = StringFormat("DMI Stoch%s%s(%d,%d,%d,%d)%s",
+                                        ha_tag, tf_str,
+                                        InpDMIPeriod, InpFastKPeriod, InpSlowKPeriod, InpSmoothPeriod, inst_str);
+   IndicatorSetString(INDICATOR_SHORTNAME, g_indicator_shortname);
 
    PlotIndexSetString(0, PLOT_LABEL, StringFormat("%%K(%d,%d,%d)", InpDMIPeriod, InpFastKPeriod, InpSlowKPeriod));
    PlotIndexSetString(1, PLOT_LABEL, StringFormat("%%D(%d)", InpSmoothPeriod));
 
-// 6. Initialize Background Synchronization Timer (Only for MTF mode)
+   g_prefix = StringFormat("DMISTOCH_%I64d_%s_%d_%d_%d_%d_%d_",
+                           ChartID(),
+                           EnumToString(g_calc_timeframe),
+                           InpDMIPeriod,
+                           InpFastKPeriod,
+                           InpSlowKPeriod,
+                           InpSmoothPeriod,
+                           InpInstanceID);
+   ObjectsDeleteAll(0, g_prefix);
+
+// 7. Initialize Background Synchronization Timer (Only for MTF mode)
    if(g_is_mtf_mode)
       EventSetTimer(1);
 
@@ -200,6 +371,9 @@ void OnDeinit(const int reason)
   {
    if(g_is_mtf_mode)
       EventKillTimer();
+
+   ObjectsDeleteAll(0, g_prefix);
+   ChartRedraw(0);
 
    if(CheckPointer(g_calculator) != POINTER_INVALID && g_calculator != NULL)
      {
@@ -226,6 +400,9 @@ int OnCalculate(const int rates_total,
       return 0;
 
    int required_bars = g_calculator.GetDrawBeginD() + 10;
+   if(g_div_active)
+      required_bars = MathMax(required_bars, g_calculator.GetDrawBeginK() + InpPivotLeftBars + InpPivotRightBars + 5);
+
    if(rates_total < required_bars)
       return 0;
 
@@ -256,6 +433,21 @@ int OnCalculate(const int rates_total,
          g_calculator.Calculate(rates_total, prev_calculated, open, high, low, close, BufferK, BufferD);
         }
 
+      if(g_div_active)
+        {
+         int div_start = (prev_calculated > 0 && g_divergences_ready) ? MathMax(0, prev_calculated - 2) : 0;
+         if(prev_calculated == 0)
+           {
+            g_divergence_engine.Reset();
+            ObjectsDeleteAll(0, g_prefix);
+            g_divergences_ready = false;
+            div_start = 0;
+           }
+
+         if(ProcessAndDrawDivergences(div_start, rates_total, time, high, low, BufferK))
+            g_divergences_ready = true;
+        }
+
       return rates_total;
      }
 
@@ -284,6 +476,7 @@ int OnCalculate(const int rates_total,
          return (prev_calculated > 0) ? prev_calculated : 0;
         }
 
+      int prev_htf_cnt = g_htf_count;
       g_htf_count = MathMin(htf_bars, 3000);
 
       if(ArraySize(h_time) != g_htf_count)
@@ -338,6 +531,24 @@ int OnCalculate(const int rates_total,
          g_calculator.Calculate(g_htf_count, 0, h_open, h_high, h_low, h_close, h_res_k, h_res_d);
 
       g_data_ready = true;
+
+      // TRUE MTF DIVERGENCES ON %K (Incremental on closed HTF bars)
+      if(g_div_active)
+        {
+         bool need_div_reset = (prev_calculated == 0 || prev_htf_cnt == 0 || !g_divergences_ready || h_time[0] != g_first_htf_time);
+         if(need_div_reset)
+           {
+            g_divergence_engine.Reset();
+            ObjectsDeleteAll(0, g_prefix);
+            g_first_htf_time    = h_time[0];
+            g_divergences_ready = ProcessAndDrawDivergences(0, g_htf_count, h_time, h_high, h_low, h_res_k);
+           }
+         else
+           {
+            int div_start = MathMax(0, g_htf_count - 2);
+            ProcessAndDrawDivergences(div_start, g_htf_count, h_time, h_high, h_low, h_res_k);
+           }
+        }
 
       // TWO-POINTER CHRONOLOGICAL SWEEP (O(N) Projection, Zero iBarShift API Calls!)
       int htf_ptr = 0;
@@ -411,6 +622,15 @@ int OnCalculate(const int rates_total,
       BufferD[i] = d_val;
      }
 
+// Retry divergence rendering on live ticks if subwindow binding was pending during TF switch
+   if(g_div_active && !g_divergences_ready)
+     {
+      g_divergence_engine.Reset();
+      ObjectsDeleteAll(0, g_prefix);
+      g_first_htf_time    = h_time[0];
+      g_divergences_ready = ProcessAndDrawDivergences(0, g_htf_count, h_time, h_high, h_low, h_res_k);
+     }
+
    return rates_total;
   }
 
@@ -419,9 +639,13 @@ int OnCalculate(const int rates_total,
 //+------------------------------------------------------------------+
 void OnTimer()
   {
-   int required_bars = (CheckPointer(g_calculator) != POINTER_INVALID) ?
-                       (g_calculator.GetDrawBeginD() + 10) :
-                       (InpDMIPeriod + InpFastKPeriod + InpSlowKPeriod + InpSmoothPeriod + 10);
+   int required_bars = 50;
+   if(CheckPointer(g_calculator) != POINTER_INVALID)
+     {
+      required_bars = g_calculator.GetDrawBeginD() + 10;
+      if(g_div_active)
+         required_bars = MathMax(required_bars, g_calculator.GetDrawBeginK() + InpPivotLeftBars + InpPivotRightBars + 5);
+     }
    CDataSync::OnTimerUpdate(_Symbol, g_calc_timeframe, required_bars, g_data_synced);
   }
 //+------------------------------------------------------------------+
