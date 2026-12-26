@@ -8,7 +8,7 @@
 
 ## 1. Executive Summary & Clean-Slate Architecture
 
-**Beta & Alpha Dashboard Pro (v2.00)** is the unified cross-asset comparative factor scanner and on-chart telemetry HUD of the Professional MQL5 Suite. Built for heterogeneous watchlists mixing US/European equities (`NVDA`, `SAP`), equity indices (`US500`, `USTEC`, `DE40`), volatility gauges (`VIX`), commodities (`XAUUSD`), and 24/7 crypto (`BTCUSD`, `ETHUSD`), it evaluates every symbol simultaneously against any selected benchmark (`InpBenchmarkSym`).
+**Beta & Alpha Dashboard Pro (v2.00)** is the unified cross-asset comparative factor scanner and on-chart telemetry HUD of the Professional MQL5 Suite. Built for heterogeneous watchlists mixing US/European equities (`NVDA`, `SAP`), equity indices (`US500`, `USTEC`, `DE40`, `JP225`), volatility gauges (`VIX`), commodities (`XAUUSD`, `USOUSD`/`XTIUSD`), and 24/7 crypto (`BTCUSD`, `ETHUSD`), it evaluates every symbol simultaneously against any selected benchmark (`InpBenchmarkSym`).
 
 Upgraded in **v2.00** to unify our Dashboard and Widget standards into one maintainable codebase, it preserves the **Single-Pass Benchmark + Per-Row Observation Sync Architecture** (`Overlap`, `Bridge`, `Hold`) while introducing **4-corner anchoring**, an optional **Group Title Header Bar** (`InpShowTitleHeader`) for separating asset groups across independent panels, full **column/row sizing controls**, seamless border-matched flat buttons (`OBJPROP_BORDER_COLOR = bg_color`) shielded against DirectX bleed, and **Single-Row Active Chart Widget Mode** when `InpMaxSymbols = 1` with empty `InpSymbols`:
 
@@ -127,7 +127,7 @@ Let $W_{\text{sym}} = \text{InpColSymWidth}$, $W_\beta = \text{InpColBetaWidth}$
 
 ### === Benchmark & Session Sync Settings ===
 
-- **`InpBenchmarkSym`** (*default: `"US500"`*): Any valid broker benchmark symbol (`"US500"`, `"USTEC"`, `"VIX"`, `"BTCUSD"`).
+- **`InpBenchmarkSym`** (*default: `"US500"`*): Any valid broker benchmark symbol (`"US500"`, `"USTEC"`, `"VIX"`, `"BTCUSD"`, `"USD_EW5"`, `"MAG7_EW"`).
 - **`InpSyncMode`** (*default: `BETA_SYNC_ACTIVE_OVERLAP`*): Selects `BETA_SYNC_ACTIVE_OVERLAP`, `BETA_SYNC_COMMON_BRIDGE`, or `BETA_SYNC_TIME_HOLD`.
 - **`InpInvertBench`** (*default: `false`*): Multiplies benchmark returns by `-1.0` for Beta.
 
@@ -158,17 +158,17 @@ Let $W_{\text{sym}} = \text{InpColSymWidth}$, $W_\beta = \text{InpColBetaWidth}$
 │                               + Instance 2 ("Crypto", Top-Right).      │
 │ 2. 1-Row Chart Widget Mode:   Set InpSymbols="", InpMaxSymbols=1,      │
 │                               CAD_BOTTOM_LEFT for single-chart HUD.    │
-│ 3. Equity Sector Leadership:  Scan NVDA/AAPL/SAP vs US500; click Blue  │
-│                               Beta + Blue Alpha tStat >= +2.0 leader.  │
-│ 4. Market-Neutral Pairing:    Pair highest +Alpha stock (Long) against │
-│                               weakest -Alpha stock (Short), Beta-sized.│
+│ 3. Equity Index Selection:    Compare US500, USTEC, DE40, JP225 vs     │
+│                               US500 (+ VIX/MAG7) to pick daily leader. │
+│ 4. Crude Oil Factor & Spread: Track WTI vs US500/USD_EW5, or directly  │
+│                               measure WTI vs Brent relative Alpha.     │
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
 ### 6.1. Playbook 1: Categorized Multi-Asset Group Dashboards (`InpShowTitleHeader = true`)
 
 - **Setup:**
-  - Instance 1: `InpSymbols = "NVDA,AAPL,MSFT,SAP"`, `InpBenchmarkSym = "US500"`, `InpShowTitleHeader = true`, `InpTitleText = "Equities vs US500"`, `InpAnchorCorner = CAD_TOP_LEFT`, `InpInstanceID = 1`.
+  - Instance 1: `InpSymbols = "NVDA.NAS,AAPL.NAS,MSFT.NAS,MAG7_EW"`, `InpBenchmarkSym = "US500"`, `InpShowTitleHeader = true`, `InpTitleText = "Equities vs US500"`, `InpAnchorCorner = CAD_TOP_LEFT`, `InpInstanceID = 1`.
   - Instance 2: `InpSymbols = "ETHUSD,SOLUSD,ADAUSD,SUIUSD"`, `InpBenchmarkSym = "BTCUSD"`, `InpSyncMode = BETA_SYNC_TIME_HOLD`, `InpShowTitleHeader = true`, `InpTitleText = "Altcoins vs BTC"`, `InpAnchorCorner = CAD_TOP_RIGHT`, `InpInstanceID = 2`.
 - **Logic:** Separates completely different asset classes and benchmarks onto titled panels on the same chart with 1-click symbol navigation.
 
@@ -180,6 +180,32 @@ Let $W_{\text{sym}} = \text{InpColSymWidth}$, $W_\beta = \text{InpColBetaWidth}$
 ### 6.3. Playbook 3: Market-Neutral Long/Short Equity Pairing
 
 - **Logic:** Under `InpSyncMode = BETA_SYNC_ACTIVE_OVERLAP`, pair the highest positive-Alpha symbol (`▲ +tStat >= 2.0`) Long against the weakest negative-Alpha symbol (`▼ -tStat <= -2.0`) Short, sizing legs inversely by their displayed Beta values to neutralize broad market (`US500`) exposure.
+
+### 6.4. Playbook 4: Daily Global Equity Index Selection (`US500`, `USTEC`/`NDX100`, `DE40`/`DAX40`, `JP225` + `VIX` / `MAG7_EW`)
+
+Because global equity indices reflect distinct regional cash sessions and factor sensitivities, use a 3-gate protocol (`InpSymbols = "US500,USTEC,DE40,JP225"`, `InpBenchmarkSym = "US500"`, `InpScaleMode = CA_ALPHA_TSTAT_IR`, `InpSyncMode = BETA_SYNC_ACTIVE_OVERLAP` or `COMMON_BRIDGE`):
+
+1. **Session Gate:** Focus primarily on the index whose native cash session is open—**`JP225`** during Tokyo hours (sensitive to `USDJPY`), **`DE40`** during the European morning (sensitive to EUR/industrial flows), and **`US500` / `USTEC`** during the US session.
+2. **When to Favor `USTEC` (`NDX100`) Over `US500`:** Select `USTEC` when `Beta(USTEC vs US500) >= 1.25` paired with strong directional Alpha (`t-Stat >= +2.0` for tech-led risk-on longs, or `<= -2.0` for rate-driven tech selloffs). If `USTEC` Alpha stays inside the gray noise band (`-0.5` to `+0.5`), it offers little edge beyond leveraged `US500` exposure. *(Cross-check `MAG7_EW` vs `USTEC` and `VIX`: rising `VIX > 20–25` disproportionately pressures high-Beta `USTEC`, while positive `MAG7_EW` Alpha indicates narrow mega-cap leadership.)*
+3. **When to Favor `DE40` or `JP225`:** Favor a regional index when its correlation to `US500` drops (`< 0.50` on the Correlation Dashboard) while its own `Alpha t-Stat` surges (`t-Stat >= +2.0` or `<= -2.0`) alongside low Fractal Dimension (`FDI < 1.45`)—confirming an independent regional catalyst (e.g., ECB/BoJ policy or `USDJPY` impulse) rather than passive US futures tracking.
+
+### 6.5. Playbook 5: Crude Oil (`WTI` / `Brent`) Macro Factor & Relative Spread Analysis
+
+Because **WTI (`USOUSD`/`XTIUSD`)** and **Brent** typically exhibit `0.95–0.98` correlation, building a 2-leg synthetic oil basket offers minimal diversification and introduces staggered monthly CFD contract rollover jumps. Instead, evaluate crude oil directly using this dashboard:
+
+- **Macro Factor Attribution:** Monitor `USOUSD`/`XTIUSD` and `Brent` against **`US500`** (global demand / risk-on Beta) and **`USD_EW5`** (USD denomination effect).
+- **Direct `WTI–Brent` Quality/Location Spread (`Alpha`):** Set `InpBenchmarkSym = "Brent"` (or vice versa) and `InpSymbols = "XTIUSD"` (or `"USOUSD"`). Because `Beta ~ 1.0`, positive Alpha directly tracks WTI outperformance over Brent (e.g., US EIA inventory draws or Cushing tightness), while negative Alpha highlights Brent geopolitical/seaborne risk premia—without needing a synthetic intermediary. *(Always verify broker monthly CFD rollover dates before comparing close-to-close Alpha across contract expiry weeks.)*
+
+### 6.6. Unified Relationship Reference (`Correlation` vs. `Beta` vs. `Alpha` vs. `Lead–Lag`)
+
+All metrics computed by this dashboard evaluate **simultaneous (0-lag)** bar-aligned returns $X_t$ (benchmark) and $Y_t$ (target):
+
+| Metric | Formula / Definition | What It Measures | Time Alignment | Primary Role in Workflow |
+| :--- | :--- | :--- | :--- | :--- |
+| **Correlation ($r$)** | $\dfrac{\text{Cov}(X, Y)}{\sigma_X \sigma_Y}$ | **Relationship tightness** (`-1` to `+1`) | Simultaneous ($t$ vs $t$) | Scale-free quality gate ($r^2$ = variance explained by benchmark) |
+| **Beta ($\beta$)** | $\dfrac{\text{Cov}(X, Y)}{\text{Var}(X)} = r \cdot \dfrac{\sigma_Y}{\sigma_X}$ | **Directional leverage / slope** | Simultaneous ($t$ vs $t$) | Combines correlation with relative volatility ($\sigma_Y / \sigma_X$) for position sizing |
+| **Alpha ($\alpha$)** | $\bar{Y} - \beta \cdot \bar{X}$ | **Idiosyncratic excess return** | Simultaneous ($t$ vs $t$) | Isolates independent outperformance beyond benchmark Beta (`t-Stat` adjusts for residual noise) |
+| **Lead–Lag** | $\text{Corr}(X_{t-k}, Y_t)$ vs $\text{Corr}(X_t, Y_{t-k})$ | **Temporal precedence** ($k$ bars) | Time-shifted ($k >= 1$) | Identifies whether $X$ leads $Y$ in time (predictive timing, distinct from 0-lag `Beta`/`Alpha`) |
 
 > **Risk & Testing Disclaimer:** This dashboard scanner renders statistical regression metrics across asynchronous time series strictly for analytical and research purposes. It does not guarantee profitability or risk-free trading. All trading decisions, pair selections, and automated systems guided by these metrics require thorough out-of-sample validation and forward testing; historical backtest results do not guarantee future performance.
 

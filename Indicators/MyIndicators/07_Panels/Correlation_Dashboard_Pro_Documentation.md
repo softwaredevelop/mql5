@@ -8,7 +8,7 @@
 
 ## 1. Executive Summary & Clean-Slate Architecture
 
-**Correlation Dashboard Pro (v2.00)** is the unified multi-asset rolling Pearson correlation ($r \in [-1.0, +1.0]$) scanner and on-chart telemetry HUD of the Professional MQL5 Suite. Presenting a clean 3-column layout (`Symbol (TF) | Bench (Sync) | Corr (Period Data)`), it monitors heterogeneous watchlists (`US500`, `USTEC`, `DE40`, `NVDA`, `SAP`, `XAUUSD`, `VIX`, `BTCUSD`, FX pairs) simultaneously against any selected benchmark (`InpBenchmarkSym`).
+**Correlation Dashboard Pro (v2.00)** is the unified multi-asset rolling Pearson correlation ($r \in [-1.0, +1.0]$) scanner and on-chart telemetry HUD of the Professional MQL5 Suite. Presenting a clean 3-column layout (`Symbol (TF)`, `Bench (Sync)`, `Corr (Period Data)`), it monitors heterogeneous watchlists (`US500`, `USTEC`, `DE40`, `JP225`, `NVDA`, `SAP`, `XAUUSD`, `USOUSD`/`XTIUSD`, `VIX`, `BTCUSD`, FX pairs) simultaneously against any selected benchmark (`InpBenchmarkSym`).
 
 Upgraded in **v2.00** to unify our Dashboard and Widget standards into one maintainable codebase, it preserves the **Single-Pass Benchmark + Per-Row Observation Sync Architecture** (`Overlap`, `Bridge`, `Hold`) while introducing **4-corner anchoring**, an optional **Group Title Header Bar** (`InpShowTitleHeader`) for separating asset groups across independent panels, full **column/row sizing controls**, seamless border-matched flat buttons (`OBJPROP_BORDER_COLOR = bg_color`) shielded against DirectX bleed, and **Single-Row Active Chart Widget Mode** when `InpMaxSymbols = 1` with empty `InpSymbols`:
 
@@ -132,7 +132,7 @@ Let $L_{\text{strong}} = \text{InpStrongLevel}$ (default `0.70`) and $L_{\text{w
 
 ### === Benchmark & Correlation Settings ===
 
-- **`InpBenchmarkSym`** (*default: `"US500"`*): Any valid broker benchmark symbol (`"US500"`, `"USTEC"`, `"VIX"`, `"BTCUSD"`).
+- **`InpBenchmarkSym`** (*default: `"US500"`*): Any valid broker benchmark symbol (`"US500"`, `"USTEC"`, `"VIX"`, `"BTCUSD"`, `"USD_EW5"`, `"Brent"`).
 - **`InpCorrPeriod`** (*default: `20`*): Rolling observation window (minimum: `3`).
 - **`InpSyncMode`** (*default: `CORR_SYNC_ACTIVE_OVERLAP`*): Selects `CORR_SYNC_ACTIVE_OVERLAP`, `CORR_SYNC_COMMON_BRIDGE`, or `CORR_SYNC_TIME_HOLD`.
 - **`InpDataMode`** (*default: `CA_CORR_LOG_RETURNS`*): Selects `CA_CORR_LOG_RETURNS` or `CA_CORR_RAW_PRICE`.
@@ -161,17 +161,17 @@ Let $L_{\text{strong}} = \text{InpStrongLevel}$ (default `0.70`) and $L_{\text{w
 │                               Instance 2 ("FX Majors", Top-Right).     │
 │ 2. 1-Row Chart Widget Mode:   Set InpSymbols="", InpMaxSymbols=1,      │
 │                               CDW_BOTTOM_LEFT for single-chart HUD.    │
-│ 3. Concentration Avoidance:   Avoid stacking positions across Blue rows│
-│                               (|r| >= 0.70) carrying identical risk.   │
-│ 4. Uncorrelated Hunting:      Click White/Gray rows (-0.30 < r < +0.30)│
-│                               to find independent diversification plays│
+│ 3. Global Index Rotation:     Track US500, USTEC, DE40, JP225 vs US500 │
+│                               to detect synchronous vs regional moves. │
+│ 4. Crude Oil Regime Sync:     Monitor WTI vs Brent (spread anomalies)  │
+│                               and Oil vs US500 / USD_EW5 macro drivers.│
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
 ### 6.1. Playbook 1: Categorized Asset-Group Scanners (`InpShowTitleHeader = true`)
 
 - **Setup:**
-  - Instance 1: `InpSymbols = "USTEC,DE40,NVDA,SAP,XAUUSD"`, `InpBenchmarkSym = "US500"`, `InpShowTitleHeader = true`, `InpTitleText = "Risk Assets vs US500"`, `InpAnchorCorner = CDW_TOP_LEFT`, `InpInstanceID = 1`.
+  - Instance 1: `InpSymbols = "USTEC,DE40,JP225,NVDA.NAS,XAUUSD"`, `InpBenchmarkSym = "US500"`, `InpShowTitleHeader = true`, `InpTitleText = "Risk Assets vs US500"`, `InpAnchorCorner = CDW_TOP_LEFT`, `InpInstanceID = 1`.
   - Instance 2: `InpSymbols = "ETHUSD,SOLUSD,ADAUSD,SUIUSD"`, `InpBenchmarkSym = "BTCUSD"`, `InpSyncMode = CORR_SYNC_TIME_HOLD`, `InpShowTitleHeader = true`, `InpTitleText = "Altcoins vs BTC"`, `InpAnchorCorner = CDW_TOP_RIGHT`, `InpInstanceID = 2`.
 - **Logic:** Separates completely different asset classes and benchmarks onto titled panels on one chart.
 
@@ -183,6 +183,27 @@ Let $L_{\text{strong}} = \text{InpStrongLevel}$ (default `0.70`) and $L_{\text{w
 ### 6.3. Playbook 3: Portfolio Diversification & Uncorrelated Asset Selection
 
 - **Logic:** When seeking an independent trade that won’t be whipsawed by US equity index macro news, scan vertically for White/Gray rows (`-0.30 < r < +0.30`) and click `_SymBtn_` to jump straight to that chart.
+
+### 6.4. Playbook 4: Global Equity Index Rotation & Decoupling Gate (`US500`, `USTEC`, `DE40`, `JP225`)
+
+- **Setup:** `InpSymbols = "US500,USTEC,DE40,JP225"`, `InpBenchmarkSym = "US500"`, `InpSyncMode = CORR_SYNC_ACTIVE_OVERLAP` (or `CORR_SYNC_COMMON_BRIDGE`).
+- **Interpretation:**
+  - **High Correlation (`r >= 0.70`, Blue):** `USTEC` (`NDX100`) is moving in tight lock-step with `US500`; pair with `Beta_Alpha_Dashboard_Pro` to check whether `USTEC` offers high-Beta leadership (`Beta >= 1.25` and strong Alpha) before choosing between them.
+  - **Regional Decoupling (`-0.30 < r < 0.50`, White/Green):** When `DE40` or `JP225` breaks below `0.50` correlation against `US500` during its local cash session, regional drivers (ECB policy, European PMI, or `USDJPY` / BoJ moves) are dominating—signaling an independent regional setup rather than a passive US-beta copy.
+
+### 6.5. Playbook 5: Crude Oil (`WTI` / `Brent`) Co-Movement & Driver Detection
+
+- **`WTI` (`USOUSD`/`XTIUSD`) vs. `Brent`:** Normally prints `r >= 0.90–0.98` (deep Blue). A sudden drop below `0.80` flags inventory shocks (EIA), regional supply/geopolitical bottlenecks, or **broker monthly CFD rollover date mismatches** between the two contracts.
+- **Macro Driver Identification:** Compare `USOUSD`/`XTIUSD` correlation against `US500` vs. `USD_EW5` to identify whether crude oil is currently trading as a global growth/risk-on asset (`r > +0.50` vs `US500`) or as a USD-denominated currency inverse (`r < -0.50` vs `USD_EW5`).
+
+### 6.6. Role of Correlation in the 4-Metric Stack (`Correlation` vs. `Beta` vs. `Alpha` vs. `Lead–Lag`)
+
+| Metric | What It Measures | Time Alignment | Role in Multi-Asset Analysis |
+| :--- | :--- | :--- | :--- |
+| **Correlation ($r$)** | Linear relationship tightness (`-1` to `+1`) | Simultaneous ($t$ vs $t$) | **Quality gate:** Confirms whether Beta/Alpha regressions reflect genuine coupling ($r^2$) or noise |
+| **Beta ($\beta$)** | Sensitivity / volatility-scaled slope ($r \cdot \sigma_Y / \sigma_X$) | Simultaneous ($t$ vs $t$) | **Sizing & leverage:** Quantifies expected `%` move per `1%` move in the benchmark |
+| **Alpha ($\alpha$)** | Excess return beyond benchmark Beta ($\bar{Y} - \beta\bar{X}$) | Simultaneous ($t$ vs $t$) | **Leader selection:** Identifies independent strength or weakness |
+| **Lead–Lag** | Time-shifted cross-correlation ($\text{Corr}(X_{t-k}, Y_t)$) | Time-shifted ($k >= 1$) | **Temporal precedence:** Tests whether one market moves $k$ bars ahead of another (distinct from 0-lag `r`) |
 
 > **Risk & Testing Disclaimer:** This dashboard scanner renders statistical Pearson correlation telemetry across asynchronous time series strictly for analytical and research purposes. It does not guarantee profitability or risk-free trading. All trading decisions, portfolio allocations, and automated systems guided by these metrics require thorough out-of-sample validation and forward testing; historical backtest results do not guarantee future performance.
 
