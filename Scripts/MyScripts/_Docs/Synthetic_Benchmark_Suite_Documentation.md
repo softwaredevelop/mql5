@@ -222,6 +222,12 @@ Per Bloomberg's *2026 Annual Rebalance of Bloomberg Currency Indices* and *Bloom
 - Keep `Benchmarks_LiveService` running on Broker 1 (`InpActiveSymbols = ""` streams FX + Equities).
 - On Broker 2 (FX/Indices only), run `Benchmarks_LiveService` either with `InpActiveSymbols = "USD_EW5"` or let `ValidateAllLegsExist()` automatically skip stock recipes while streaming FX benchmarks uninterrupted without cluttering Market Watch.
 
+### 6.5. Basket Design Guidelines: Multi-Leg Diversification vs. 2-Leg Commodities (Crude Oil)
+
+- **Why `5+` Legs Excel for Factor Benchmarks:** Baskets like `USD_EW5` (`5` FX pairs) or `MAG7_EW` (`7` stocks) average out idiosyncratic noise ($\propto 1/\sqrt{N}$) to isolate a pure shared macro factor.
+- **Why a 2-Leg `OIL_EW2` (`Brent` + `WTI`) Basket Is Generally Unnecessary:** Because `Brent` and `WTI` exhibit `0.95–0.98` correlation, a 50/50 average adds little diversification, while staggered monthly CFD contract rollovers across two legs can introduce two separate synthetic price jumps per month. Moreover, running `Alpha` on `WTI` against a 50/50 `OIL_EW2` basket reduces mathematically to $\frac{1}{2}(R_{\text{WTI}} - R_{\text{Brent}})$—measuring the **`Brent–WTI` spread**. You can track that spread directly (without building a custom symbol) by running `Alpha_Pro` or `Beta_Alpha_Dashboard_Pro` on `XTIUSD`/`USOUSD` benchmarked directly against `Brent`, or against `US500` and `USD_EW5` for macro demand/currency attribution.
+- **Asynchronous Global Indices (`US500`, `USTEC`, `DE40`, `JP225`):** Because these four indices operate across non-overlapping Tokyo, European, and US cash sessions, analyzing them side-by-side in `Beta_Alpha_Dashboard_Pro` and `Correlation_Dashboard_Pro` (`ACTIVE_OVERLAP` / `COMMON_BRIDGE` mode against `US500`) avoids artificial session-blending artifacts.
+
 ### Risk & Validation Disclaimer
 
 All symbols produced by the Synthetic Benchmark Suite are configured as **`SYMBOL_TRADE_MODE_DISABLED` (non-tradable analysis instruments)** and represent mathematical aggregations of underlying broker quotes. They do **not** guarantee profitability or risk-free trading, and actual execution on constituent pairs incurs individual spreads, swaps, commissions, and slippage. Any trading strategy informed by synthetic benchmarks requires rigorous historical backtesting, walk-forward / out-of-sample validation, and strict position-sizing and stop-loss risk controls prior to live deployment.

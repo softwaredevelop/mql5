@@ -194,6 +194,21 @@ Custom symbols constructed from `100,000–200,000` M1 bars typically hold `~70�
 
 - Set `InpSymbols = ""`, `InpMaxSymbols = 1`, `InpAnchorCorner = FXD_BOTTOM_RIGHT`, `InpEvalBar = DASH_BAR_CLOSED` to display a single non-repainting status bar for whichever symbol chart you switch to.
 
+### 6.5. Unified 4-Metric Decision Stack (`Correlation` -> `Beta` -> `Alpha` vs. `Lead–Lag`)
+
+To combine **FX Beta/Alpha Dashboard Pro** cleanly with **FX Correlation Dashboard Pro**, apply the metrics sequentially:
+
+1. **Quality Gate (`Correlation`):** Verify strong co-movement (`r >= 0.70`, or at least `>= 0.50`) before trusting Beta/Alpha slopes.
+2. **Risk Sizing (`Beta`):** Use $\beta = r \cdot (\sigma_Y / \sigma_X)$ to normalize lot sizing inversely across low-Beta (`USDCHF`) and high-Beta (`AUDUSD`) pairs.
+3. **Leader Selection (`Alpha`):** Choose the pair printing the strongest positive or negative `Alpha t-Stat` to capture idiosyncratic flow beyond the USD basket.
+
+| Metric | Mathematical Form | Time Alignment | Analytical Role |
+| :--- | :--- | :--- | :--- |
+| **Correlation ($r$)** | $\dfrac{\text{Cov}(X, Y)}{\sigma_X \sigma_Y}$ | Simultaneous ($t$ vs $t$) | Scale-free coupling tightness (`-1` to `+1`); $r^2$ measures variance explained |
+| **Beta ($\beta$)** | $\dfrac{\text{Cov}(X, Y)}{\text{Var}(X)} = r \cdot \dfrac{\sigma_Y}{\sigma_X}$ | Simultaneous ($t$ vs $t$) | Volatility-scaled directional sensitivity for risk/lot balancing |
+| **Alpha ($\alpha$)** | $\bar{Y} - \beta \cdot \bar{X}$ | Simultaneous ($t$ vs $t$) | Excess return beyond benchmark Beta (`t-Stat` adjusts for residual noise) |
+| **Lead–Lag** | $\text{Corr}(X_{t-k}, Y_t)$ vs $\text{Corr}(X_t, Y_{t-k})$ | Time-shifted ($k >= 1$) | Temporal precedence ($X$ moving $k$ bars ahead of $Y$), distinct from 0-lag `Beta`/`Alpha` |
+
 > **Risk & Testing Disclaimer:** This dashboard is an analytical visualization and symbol-scanning tool implementing rolling regression mathematics. It does **not** guarantee profitability or risk-free trading. Any trading decisions or automated rules built around Beta/Alpha regimes require rigorous historical backtesting, walk-forward / out-of-sample validation, and strict stop-loss and position-sizing risk controls.
 
 ---

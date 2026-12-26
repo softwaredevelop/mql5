@@ -86,11 +86,11 @@ Let $L_{\text{strong}} = \text{InpStrongLevel}$ (default `0.70`) and $L_{\text{w
 
 | Zone | Condition | Background Color | Text Color | Quantitative Meaning |
 | :--- | :--- | :---: | :---: | :--- |
-| **Uncorrelated** | $-L_{\text{weak}} < r < +L_{\text{weak}}$ | `InpColorNeutralBG` (`clrWhite`) | `InpColorNeutralTx` (`clrDarkGray`) | Idiosyncratic / Decoupled from benchmark |
-| **Positive Moderate** | $+L_{\text{weak}} \le r < +L_{\text{strong}}$ | `InpColorPosNorm` (`clrMediumSeaGreen`) | `clrWhite` | Moderate positive benchmark synchronization |
-| **Positive Strong** | $r \ge +L_{\text{strong}}$ | `InpColorPosStrong` (`clrDodgerBlue`) | `clrWhite` | Tight positive lock-step tracking |
-| **Negative Moderate** | $-L_{\text{strong}} < r \le -L_{\text{weak}}$ | `InpColorNegNorm` (`clrCoral`) | `clrWhite` | Moderate inverse correlation |
-| **Negative Strong** | $r \le -L_{\text{strong}}$ | `InpColorNegStrong` (`clrCrimson`) | `clrWhite` | Strong inverse decoupling / haven flip |
+| **Uncorrelated** | `-L_weak < r < +L_weak` | `InpColorNeutralBG` (`clrWhite`) | `InpColorNeutralTx` (`clrDarkGray`) | Idiosyncratic / Decoupled from benchmark |
+| **Positive Moderate** | `+L_weak <= r < +L_strong` | `InpColorPosNorm` (`clrMediumSeaGreen`) | `clrWhite` | Moderate positive benchmark synchronization |
+| **Positive Strong** | `r >= +L_strong` | `InpColorPosStrong` (`clrDodgerBlue`) | `clrWhite` | Tight positive lock-step tracking |
+| **Negative Moderate** | `-L_strong < r <= -L_weak` | `InpColorNegNorm` (`clrCoral`) | `clrWhite` | Moderate inverse correlation |
+| **Negative Strong** | `r <= -L_strong` | `InpColorNegStrong` (`clrCrimson`) | `clrWhite` | Strong inverse decoupling / haven flip |
 
 ### 3.2. Asset Population & Layout Modes
 
@@ -182,6 +182,17 @@ Custom symbols constructed from `100,000–200,000` M1 bars typically hold `~70�
 ### 6.4. Workflow 4: Compact 1-Row Active Chart Widget
 
 - Set `InpSymbols = ""`, `InpMaxSymbols = 1`, `InpAnchorCorner = FXD_BOTTOM_RIGHT`, `InpEvalBar = DASH_BAR_CLOSED` to display a single non-repainting correlation status row for whichever chart you inspect.
+
+### 6.5. Role of Correlation in the 4-Metric Stack (`Correlation` vs. `Beta` vs. `Alpha` vs. `Lead–Lag`)
+
+Correlation acts as the foundational **quality gate** for regression-based indicators (`Beta` and `Alpha`), because $\beta = r \cdot (\sigma_Y / \sigma_X)$ and $r^2$ measures the exact fraction of target variance explained by the benchmark. When $r$ falls toward zero, Beta and Alpha estimates become noisy. Furthermore, all three metrics evaluate **simultaneous (0-lag)** bar alignment, whereas **Lead–Lag** tests time-shifted cross-correlation ($X_{t-k}$ vs $Y_t$):
+
+| Metric | What It Measures | Time Alignment | Role in FX Portfolio Analysis |
+| :--- | :--- | :--- | :--- |
+| **Correlation ($r$)** | Linear co-movement tightness (`-1` to `+1`) | Simultaneous ($t$ vs $t$) | **Quality & Diversification Gate:** Measures coupling strength ($r^2$) and concentration risk |
+| **Beta ($\beta$)** | Sensitivity / volatility-scaled slope ($r \cdot \sigma_Y / \sigma_X$) | Simultaneous ($t$ vs $t$) | **Position Sizing:** Translates correlation + relative volatility into lot scaling |
+| **Alpha ($\alpha$)** | Excess return beyond Beta ($\bar{Y} - \beta\bar{X}$) | Simultaneous ($t$ vs $t$) | **Leader Selection:** Isolates currency strength independent of USD basket beta |
+| **Lead–Lag** | Time-shifted cross-correlation ($\text{Corr}(X_{t-k}, Y_t)$) | Time-shifted ($k >= 1$) | **Temporal Precedence:** Tests whether one market moves $k$ bars before another |
 
 > **Risk & Testing Disclaimer:** This dashboard is an analytical visualization and symbol-scanning tool implementing rolling Pearson correlation mathematics. It does **not** guarantee profitability or risk-free trading. Correlation regimes can break down abruptly during macroeconomic shocks. Any trading decisions or automated rules built around correlation thresholds require rigorous historical backtesting, walk-forward / out-of-sample validation, and strict stop-loss and position-sizing risk controls.
 
