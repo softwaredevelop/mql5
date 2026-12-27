@@ -1,6 +1,6 @@
-# Better Volume Candles Pro (v1.00)
+# Better Volume Candles Pro (v1.10)
 
-## Main-Chart VSA Candle Coloring Indicator (Climax, Churn & Low Volume) with Strong/Weak Shading, MTF Fast-Path & Optional Chart Legend
+## Main-Chart VSA Candle Coloring Indicator (Standard & Exact Heikin Ashi Geometry) with Strong/Weak Shading, MTF Fast-Path & Optional Chart Legend
 
 **Enterprise Apex Edition — Shared Headless VSA Engine, 10-Buffer `DRAW_COLOR_CANDLES` Layout & Two-Pointer MTF Suite**
 
@@ -8,22 +8,22 @@
 
 ## 1. Executive Summary & Architecture Overview
 
-**Better Volume Candles Pro (v1.00)** is the main-chart counterpart to **Better Volume Pro**, painting VSA effort-versus-result classifications directly onto price candles (`indicator_chart_window`) so traders can evaluate climax exhaustion, limit-order churn/absorption, and low-volume tests directly at key support/resistance structures without looking away from price action.
+**Better Volume Candles Pro (v1.10)** is the main-chart counterpart to **Better Volume Pro**, painting VSA effort-versus-result classifications directly onto price candles (`indicator_chart_window`) so traders can evaluate climax exhaustion, limit-order churn/absorption, and low-volume tests directly at key support/resistance structures without looking away from price action.
 
-Powered by the shared headless **`BetterVolume_Calculator.mqh (v1.00)`** engine, it classifies every bar identically to the subwindow histogram while offering **Signals-Only** (preserving underlying chart colors on neutral bars) and **All-Bars** heatmap coloring modes, an optional DirectX-shielded chart legend, and a Two-Pointer MTF Fast-Path engine.
+Powered by **`BetterVolume_Calculator.mqh (v1.10)`**, it renders **exact Standard OHLC candles** in `CANDLE_STANDARD` mode and **exact Heikin Ashi candle geometry** (`m_ha_open/high/low/close`) in `CANDLE_HEIKIN_ASHI` mode—aligning pixel-for-pixel over **`Chart_HeikinAshi.mq5 (v4.00)`** across both native and MTF timeframes.
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│            BETTER VOLUME CANDLES PRO (v1.00) 3-TIER ARCHITECTURE             │
+│            BETTER VOLUME CANDLES PRO (v1.10) 3-TIER ARCHITECTURE             │
 ├───────────────────────────────────────────────────────────────────────────────┤
-│ 1. HeikinAshi_Tools.mqh (v3.10)        • Optional Single-Pass HA Classification│
+│ 1. HeikinAshi_Tools.mqh (v3.10)        • Single-Pass HA Candle Geometry      │
 ├───────────────────────────────────────────────────────────────────────────────┤
-│ 2. BetterVolume_Calculator.mqh (v1.00) • Effort * Result & Effort / Progress │
+│ 2. BetterVolume_Calculator.mqh (v1.10) • Effort * Result & Effort / Progress │
 │                                        • Rolling Strong & Weak Window Grades │
-│                                        • EMPTY_VALUE-Safe Extremum Scanners  │
+│                                        • Zero-Copy Processed OHLC Accessors  │
 ├───────────────────────────────────────────────────────────────────────────────┤
-│ 3. BetterVolume_Candles_Pro.mq5 (v1.00)• 10-Buffer DRAW_COLOR_CANDLES Layout │
-│                                        • Signals-Only vs. All-Bars Modes     │
+│ 3. BetterVolume_Candles_Pro.mq5 (v1.10)• 10-Buffer DRAW_COLOR_CANDLES Layout │
+│                                        • Exact Standard & HA Candle Shapes   │
 │                                        • MTF Candle Overlay & Optional HUD   │
 └───────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -48,14 +48,15 @@ Powered by the shared headless **`BetterVolume_Calculator.mqh (v1.00)`** engine,
                   ┌───────────────────┴───────────────────┐
                   ▼                                       ▼
     Native Timeframe (Mode 1)               Higher Timeframe (Mode 2 MTF)
-    AssignChartOHLC + ColorIdx[0..10]       Project HTF State onto Local LTF OHLC
+    GetCandleOpen..Close + ColorIdx         Project HTF State onto Local LTF
+                                            (Standard OHLC or EnsureLTFHeikinAshi)
                                       │
                                       ▼
                   BV_CANDLES_SIGNALS_ONLY -> Neutral = EMPTY_VALUE
                   BV_CANDLES_ALL_BARS     -> Neutral = InpColorNeutral
 ```
 
-### 2.1. Core VSA Measures (`BetterVolume_Calculator.mqh v1.00`)
+### 2.1. Core VSA Measures (`BetterVolume_Calculator.mqh v1.10`)
 
 For each bar $i$ with positive volume $V_i > 0$ and candle range $R_i = H_i - L_i$:
 $$\text{VTR}_i = V_i \cdot R_i, \qquad \text{VPR}_i = \begin{cases} \dfrac{V_i}{R_i}, & \text{if } R_i > 1.0 \times 10^{-12} \\ \texttt{EMPTY\_VALUE}, & \text{otherwise} \end{cases}$$
@@ -100,13 +101,13 @@ reproducing `55%` weak-print transparency cleanly across both dark and light cha
 
 | Setting | Enum Option | Behavior |
 | :--- | :--- | :--- |
-| `InpCandleMode` | `BV_CANDLES_SIGNALS_ONLY` (default) | Paints only classified VSA bars (`1..5`); sets `EMPTY_VALUE` on `BV_NEUTRAL` bars so native chart candles show through |
+| `InpCandleMode` | `BV_CANDLES_SIGNALS_ONLY` (default) | Paints only classified VSA bars (`1..5`); sets `EMPTY_VALUE` on `BV_NEUTRAL` bars so underlying chart/HA candles show through |
 | `InpCandleMode` | `BV_CANDLES_ALL_BARS` | Paints every candle (`BV_NEUTRAL` bars rendered in `InpColorNeutral` so VSA colors pop) |
 | `InpVolumeSource` | `BV_VOL_AUTO` (default) | Uses `real_volume` when `SYMBOL_VOLUME_LIMIT > 0`, else routes `tick_volume` |
 | `InpVolumeSource` | `BV_VOL_TICK` | Forces broker `tick_volume` |
 | `InpVolumeSource` | `BV_VOL_REAL` | Forces `real_volume`; executes **Mute & Alert** if `SYMBOL_VOLUME_LIMIT <= 0` |
-| `InpCandleSource` | `CANDLE_STANDARD` (default) | Classifies raw chart OHLC candles |
-| `InpCandleSource` | `CANDLE_HEIKIN_ASHI` | Classifies single-pass Heikin Ashi OHLC values while painting chart `open/high/low/close` positions |
+| `InpCandleSource` | `CANDLE_STANDARD` (default) | Classifies and draws standard chart OHLC candles |
+| `InpCandleSource` | `CANDLE_HEIKIN_ASHI` | Classifies AND renders exact Heikin Ashi candle geometry (`Open/High/Low/Close`) matching `Chart_HeikinAshi` |
 
 ---
 
@@ -114,11 +115,12 @@ reproducing `55%` weak-print transparency cleanly across both dark and light cha
 
 ### 4.1. MTF Candle Overlay (`InpTimeframe > Period()`)
 
-When `InpTimeframe > Period()`, `BetterVolume_Candles_Pro.mq5 (v1.00)` evaluates VSA states on the higher timeframe while coloring the **local lower-timeframe candles** cleanly without distorting bar shapes:
+When `InpTimeframe > Period()`, `BetterVolume_Candles_Pro.mq5 (v1.10)` evaluates VSA states on the higher timeframe while coloring **local lower-timeframe candles** (Standard OHLC or `EnsureLTFHeikinAshi()` HA geometry):
 
 1. **Asynchronous Sync Daemon:** `OnTimer()` fires every 1 second and delegates strictly to `CDataSync::OnTimerUpdate()`. Transient data gaps return `(prev_calculated > 0) ? prev_calculated : 0`.
-2. **Atomic Bulk HTF Sync (`Mode 2A`):** On startup or HTF bar closure, one `CopyRates()` query loads up to `MathMin(htf_bars, 3000)` HTF bars into `2048`-reserved caches, computes HTF VSA states, and maps each HTF classification onto local LTF bars via a single $O(N)$ **Two-Pointer Chronological Sweep** (`AssignCandleBar(i, open[i], high[i], low[i], close[i], st, gr)`).
-3. **Live-Tick RAM Mocking (`Mode 2B`):** Intra-bar ticks refresh only the forming HTF bar (`CopyRates(..., 0, 1, htf_rate)`) at `live_idx = g_htf_count - 1` and update all LTF bars inside the active HTF block via $O(\log N)$ `ArrayBsearch()`.
+2. **Local LTF Heikin Ashi Sync (`EnsureLTFHeikinAshi`):** When `InpCandleSource == CANDLE_HEIKIN_ASHI` in MTF mode, `g_ltf_ha_calc` computes the chart timeframe's HA OHLC incrementally (`O(1)` on live ticks) into `2048`-reserved `g_ltf_ha_*` arrays so VSA overlays match `Chart_HeikinAshi` shapes cleanly.
+3. **Atomic Bulk HTF Sync (`Mode 2A`):** On startup or HTF bar closure, one `CopyRates()` query loads up to `MathMin(htf_bars, 3000)` HTF bars into `2048`-reserved caches, computes HTF VSA states, and maps each HTF classification onto local LTF bars via a single $O(N)$ **Two-Pointer Chronological Sweep**.
+4. **Live-Tick RAM Mocking (`Mode 2B`):** Intra-bar ticks refresh only the forming HTF bar (`CopyRates(..., 0, 1, htf_rate)`) at `live_idx = g_htf_count - 1` and update all LTF bars inside the active HTF block via $O(\log N)$ `ArrayBsearch()`.
 
 ### 4.2. Optional Main-Chart Legend Dashboard (`InpShowDashboard`)
 
@@ -139,7 +141,7 @@ When `InpTimeframe > Period()`, `BetterVolume_Candles_Pro.mq5 (v1.00)` evaluates
 - **`InpLookback`** (*default: `20`*, *range: `2..500`*): Primary rolling lookback window ($N$) for Strong extremes and Low Volume detection.
 - **`InpGradeWeak`** (*default: `true`*): Enables secondary shorter-window grading for Weak prints.
 - **`InpWeakLookback`** (*default: `10`*, *range: `2..500`*): Shorter grading window ($N_W$, clamped `<= InpLookback`).
-- **`InpCandleSource`** (*default: `CANDLE_STANDARD`*): OHLC source used by the VSA classifier (`CANDLE_STANDARD` or `CANDLE_HEIKIN_ASHI`).
+- **`InpCandleSource`** (*default: `CANDLE_STANDARD`*): OHLC source for both classification and rendered candle geometry (`CANDLE_STANDARD` or `CANDLE_HEIKIN_ASHI`).
 - **`InpVolumeSource`** (*default: `BV_VOL_AUTO`*): Volume stream arbitration (`BV_VOL_AUTO`, `BV_VOL_TICK`, or `BV_VOL_REAL`).
 - **`InpCandleMode`** (*default: `BV_CANDLES_SIGNALS_ONLY`*): Selects `BV_CANDLES_SIGNALS_ONLY` or `BV_CANDLES_ALL_BARS`.
 
@@ -170,14 +172,14 @@ When `InpTimeframe > Period()`, `BetterVolume_Candles_Pro.mq5 (v1.00)` evaluates
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────┐
-│                BETTER VOLUME CANDLES PRO (v1.00) PLAYBOOKS             │
+│                BETTER VOLUME CANDLES PRO (v1.10) PLAYBOOKS             │
 ├────────────────────────────────────────────────────────────────────────┤
 │ 1. Structure-Level Absorption: Spot Orange/Red Churn/Climax Churn bars │
 │                                directly at key S/R swing levels.       │
 │ 2. Breakout Thrust Validation: Require Green/Red Climax candles closing│
 │                                cleanly outside consolidation ranges.   │
-│ 3. Quiet Test Pinpointing:     Identify Light-Gray Low Volume test bars│
-│                                on pullbacks right at moving averages.  │
+│ 3. Heikin Ashi Overlay Stack:  Attach Chart_HeikinAshi first, then add │
+│                                BetterVolume_Candles_Pro (HA + Signals).│
 │ 4. H1 VSA Coloring on M15:     Color M15 candles by H1 VSA state to see│
 │                                institutional hour-level participation. │
 └────────────────────────────────────────────────────────────────────────┘
@@ -189,15 +191,16 @@ When `InpTimeframe > Period()`, `BetterVolume_Candles_Pro.mq5 (v1.00)` evaluates
 
 ### 6.2. Playbook 2: Breakout Participation Confirmation (`Climax Up` / `Climax Down`)
 
-- **Logic:** Breakouts from tight consolidations (such as a `FRAMA_Pro` squeeze) accompanied by a Strong **`Climax Up`** (Teal/Green) candle show genuine initiative demand. Conversely, a Strong `Climax Up` appearing *after* an extended 6–10 bar rally often marks final buyer exhaustion.
+- **Logic:** Breakouts from tight consolidations accompanied by a Strong **`Climax Up`** (Teal/Green) candle show genuine initiative demand. Conversely, a Strong `Climax Up` appearing *after* an extended 6–10 bar rally often marks final buyer exhaustion.
 
-### 6.3. Playbook 3: Low-Volume Retest Confirmation (`Low Volume`)
+### 6.3. Playbook 3: Layering Cleanly Over `Chart_HeikinAshi`
 
-- **Logic:** After a Strong `Climax Down` selloff establishes a swing low, look for a subsequent retest printing a **Light-Gray (`Low Volume`)** candle that fails to break lower—confirming selling pressure has dried up (VSA no-supply test).
+- **Setup:** Attach `Chart_HeikinAshi` (`v4.00`) to the chart first (base CornflowerBlue/Chocolate HA candles), then attach `BetterVolume_Candles_Pro` (`v1.10`) with `InpCandleSource = CANDLE_HEIKIN_ASHI` and `InpCandleMode = BV_CANDLES_SIGNALS_ONLY`.
+- **Result:** Neutral bars remain transparent (`EMPTY_VALUE`) revealing the clean `Chart_HeikinAshi` base candles, while VSA-classified bars paint directly over the exact matching HA candle bodies and wicks. *(For standalone HA use without `Chart_HeikinAshi`, select `BV_CANDLES_ALL_BARS`.)*
 
 ### 6.4. Playbook 4: Higher-Timeframe VSA Candle Overlay (`InpTimeframe = PERIOD_H1`)
 
-- Attach `BetterVolume_Candles_Pro` configured for **`PERIOD_H1`** onto an **`M15`** execution chart (with `InpCandleMode = BV_CANDLES_SIGNALS_ONLY`). M15 candles inside an active H1 `Climax` or `Churn` hour are highlighted directly on your entry chart.
+- Attach `BetterVolume_Candles_Pro` configured for **`PERIOD_H1`** onto an **`M15`** execution chart (with `InpCandleMode = BV_CANDLES_SIGNALS_ONLY`). M15 candles (Standard or HA) inside an active H1 `Climax` or `Churn` hour are highlighted directly on your entry chart.
 
 ### Risk & Validation Disclaimer
 
@@ -213,10 +216,10 @@ All 10 buffers use strict chronological ordering (`ArraySetAsSeries = false`), w
 
 | Buffer Index | Identifier | Buffer Type | Plot Mapping | Description |
 | :---: | :--- | :--- | :--- | :--- |
-| **0** | `BufferOpen` | `INDICATOR_DATA` | Plot `0` (`DRAW_COLOR_CANDLES`) | Candle Open (`EMPTY_VALUE` on hidden neutral bars) |
-| **1** | `BufferHigh` | `INDICATOR_DATA` | Plot `0` (`DRAW_COLOR_CANDLES`) | Candle High (`EMPTY_VALUE` on hidden neutral bars) |
-| **2** | `BufferLow` | `INDICATOR_DATA` | Plot `0` (`DRAW_COLOR_CANDLES`) | Candle Low (`EMPTY_VALUE` on hidden neutral bars) |
-| **3** | `BufferClose` | `INDICATOR_DATA` | Plot `0` (`DRAW_COLOR_CANDLES`) | Candle Close (`EMPTY_VALUE` on hidden neutral bars) |
+| **0** | `BufferOpen` | `INDICATOR_DATA` | Plot `0` (`DRAW_COLOR_CANDLES`) | Standard or HA Candle Open (`EMPTY_VALUE` on hidden neutral bars) |
+| **1** | `BufferHigh` | `INDICATOR_DATA` | Plot `0` (`DRAW_COLOR_CANDLES`) | Standard or HA Candle High (`EMPTY_VALUE` on hidden neutral bars) |
+| **2** | `BufferLow` | `INDICATOR_DATA` | Plot `0` (`DRAW_COLOR_CANDLES`) | Standard or HA Candle Low (`EMPTY_VALUE` on hidden neutral bars) |
+| **3** | `BufferClose` | `INDICATOR_DATA` | Plot `0` (`DRAW_COLOR_CANDLES`) | Standard or HA Candle Close (`EMPTY_VALUE` on hidden neutral bars) |
 | **4** | `BufferColor` | `INDICATOR_COLOR_INDEX` | Plot `0` Color Index | `0` = Neutral, `1..5` = Strong, `6..10` = Weak |
 | **5** | `BufferState` | `INDICATOR_DATA` | Plot `1` (`DRAW_NONE`) | Classification ID (`0..5`: `Neutral`, `ClimaxUp`, `ClimaxDown`, `Churn`, `ClimaxChurn`, `LowVol`) |
 | **6** | `BufferGrade` | `INDICATOR_DATA` | Plot `2` (`DRAW_NONE`) | Print Grade (`0` = None, `1` = Weak, `2` = Strong) |
@@ -235,7 +238,7 @@ All 10 buffers use strict chronological ordering (`ArraySetAsSeries = false`), w
 Notice that **`BufferState` is at Buffer `5`** and **`BufferGrade` is at Buffer `6`** (because Buffers `0..4` belong to `DRAW_COLOR_CANDLES`):
 
 ```mql5
-//--- Create handle for BetterVolume_Candles_Pro (v1.00 - Headless EA Mode)
+//--- Create handle for BetterVolume_Candles_Pro (v1.10 - Headless EA Mode)
 int handle = iCustom(_Symbol, _Period, "BetterVolume_Candles_Pro",
                      PERIOD_CURRENT,          // 1. InpTimeframe
                      1,                       // 2. InpInstanceID
