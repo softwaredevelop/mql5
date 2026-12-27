@@ -3,7 +3,7 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "1.00" // Enterprise Apex: VSA Histogram, 11-Color Strong/Weak Shades, Subwindow HUD & MTF Fast-Path
+#property version     "1.01" // Fixed Signed/Unsigned ChartGetInteger Color Check (0 Warnings)
 #property description "Better Volume Classifications (Climax Up/Down, Churn, Climax Churn & Low Volume)."
 #property description "Features Strong/Weak Lookback Grading, Subwindow Legend Dashboard, Volume Routing & MTF Fast-Path."
 
@@ -451,9 +451,8 @@ int OnInit()
    IndicatorSetDouble(INDICATOR_MINIMUM, 0.0);
    IndicatorSetInteger(INDICATOR_DIGITS, 2);
 
-   color chart_bg = (color)ChartGetInteger(0, CHART_COLOR_BACKGROUND);
-   if(chart_bg < 0)
-      chart_bg = clrBlack;
+   long  bg_raw   = ChartGetInteger(0, CHART_COLOR_BACKGROUND);
+   color chart_bg = (bg_raw >= 0) ? (color)bg_raw : clrBlack;
 
    PlotIndexSetInteger(0, PLOT_DRAW_TYPE,     DRAW_COLOR_HISTOGRAM);
    PlotIndexSetInteger(0, PLOT_LINE_STYLE,    STYLE_SOLID);
