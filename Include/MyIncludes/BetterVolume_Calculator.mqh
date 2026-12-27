@@ -4,7 +4,7 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "1.00" // Headless VSA Engine: Climax Up/Down, Churn, Climax Churn, Low Volume & Weak Grading
+#property version     "1.10" // Added Zero-Copy Processed OHLC Accessors (Exposes Exact HA Candle Geometry)
 #property description "Stateful O(1) VSA Better Volume classification engine with Strong/Weak lookback grading."
 
 #ifndef BETTER_VOLUME_CALCULATOR_MQH
@@ -91,6 +91,12 @@ public:
    int               GetLookback(void)     const { return m_lookback; }
    int               GetWeakLookback(void) const { return m_weak_lookback; }
    int               GetWarmupBars(void)   const { return m_lookback - 1; }
+
+   //--- Processed OHLC Accessors (Returns Standard or Exact HA Candles)
+   double            GetCandleOpen(const int idx)  const { return (idx >= 0 && idx < ArraySize(m_open))  ? m_open[idx]  : EMPTY_VALUE; }
+   double            GetCandleHigh(const int idx)  const { return (idx >= 0 && idx < ArraySize(m_high))  ? m_high[idx]  : EMPTY_VALUE; }
+   double            GetCandleLow(const int idx)   const { return (idx >= 0 && idx < ArraySize(m_low))   ? m_low[idx]   : EMPTY_VALUE; }
+   double            GetCandleClose(const int idx) const { return (idx >= 0 && idx < ArraySize(m_close)) ? m_close[idx] : EMPTY_VALUE; }
   };
 
 //+------------------------------------------------------------------+
