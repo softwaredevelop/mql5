@@ -3,9 +3,9 @@
 //|                                          Copyright 2026, xxxxxxxx|
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, xxxxxxxx"
-#property version     "1.00" // Main-Chart VSA Candle Coloring: Strong/Weak 11-Color Palette, MTF & Data Window Sync
+#property version     "1.10" // True Heikin Ashi Candle Geometry in HA Mode (Native & MTF Compatible)
 #property description "Better Volume Main-Chart Candle Coloring (Climax Up/Down, Churn, Climax Churn & Low Volume)."
-#property description "Reuses CBetterVolumeCalculator engine with Signals-Only/All-Bars modes & Two-Pointer MTF Fast-Path."
+#property description "Draws exact Standard or Heikin Ashi candle shapes with Strong/Weak shading & MTF Fast-Path."
 
 #property indicator_chart_window
 #property indicator_buffers 10
@@ -120,6 +120,10 @@ double BufferVolume[];
 double BufferVTR[];
 double BufferVPR[];
 
+//--- LTF Heikin Ashi Shape Cache (Used Only in MTF + CANDLE_HEIKIN_ASHI Mode) ---
+CHeikinAshi_Calculator g_ltf_ha_calc;
+double                 g_ltf_ha_open[], g_ltf_ha_high[], g_ltf_ha_low[], g_ltf_ha_close[];
+
 //--- Internal HTF Data Caches (Chronological Arrays) ---
 double   h_open[], h_high[], h_low[], h_close[];
 long     h_vol[];
@@ -184,7 +188,7 @@ void AssignCandleBar(const int idx, const double o, const double h, const double
                      const double state_d, const double grade_d)
   {
    int st = (int)state_d;
-   if(state_d == EMPTY_VALUE || (InpCandleMode == BV_CANDLES_SIGNALS_ONLY && st == BV_NEUTRAL))
+   if(state_d == EMPTY_VALUE || o == EMPTY_VALUE || (InpCandleMode == BV_CANDLES_SIGNALS_ONLY && st == BV_NEUTRAL))
      {
       BufferOpen[idx]  = EMPTY_VALUE;
       BufferHigh[idx]  = EMPTY_VALUE;
@@ -200,6 +204,32 @@ void AssignCandleBar(const int idx, const double o, const double h, const double
       BufferClose[idx] = c;
       BufferColor[idx] = ResolveColorIndex(state_d, grade_d);
      }
+  }
+
+//+------------------------------------------------------------------+
+//| Helper: Sync LTF Heikin Ashi Shapes in MTF + HA Mode             |
+//+------------------------------------------------------------------+
+void EnsureLTFHeikinAshi(const int rates_total, const int prev_calculated,
+                         const double &open[], const double &high[],
+                         const double &low[], const double &close[])
+  {
+   bool resized = (ArraySize(g_ltf_ha_open) != rates_total);
+   if(resized)
+     {
+      ArrayResize(g_ltf_ha_open,  rates_total, 2048);
+      ArrayResize(g_ltf_ha_high,  rates_total, 2048);
+      ArrayResize(g_ltf_ha_low,   rates_total, 2048);
+      ArrayResize(g_ltf_ha_close, rates_total, 2048);
+
+      ArraySetAsSeries(g_ltf_ha_open,  false);
+      ArraySetAsSeries(g_ltf_ha_high,  false);
+      ArraySetAsSeries(g_ltf_ha_low,   false);
+      ArraySetAsSeries(g_ltf_ha_close, false);
+     }
+
+   int ha_start = (resized || prev_calculated == 0) ? 0 : (prev_calculated - 1);
+   g_ltf_ha_calc.Calculate(rates_total, ha_start, open, high, low, close,
+                           g_ltf_ha_open, g_ltf_ha_high, g_ltf_ha_low, g_ltf_ha_close);
   }
 
 //+------------------------------------------------------------------+
@@ -405,6 +435,11 @@ int OnInit()
    g_last_alert_time = 0;
    g_last_dash_ms    = 0;
 
+   ArraySetAsSeries(g_ltf_ha_open,  false);
+   ArraySetAsSeries(g_ltf_ha_high,  false);
+   ArraySetAsSeries(g_ltf_ha_low,   false);
+   ArraySetAsSeries(g_ltf_ha_close, false);
+
 // 1. Resolve Timeframe & Validate Direction
    g_calc_timeframe = InpTimeframe;
    if(g_calc_timeframe == PERIOD_CURRENT)
@@ -601,7 +636,15 @@ int OnCalculate(const int rates_total,
 
       int start_col = (prev_calculated > 0) ? (prev_calculated - 1) : 0;
       for(int i = start_col; i < rates_total; i++)
-         AssignCandleBar(i, open[i], high[i], low[i], close[i], BufferState[i], BufferGrade[i]);
+        {
+         AssignCandleBar(i,
+                         g_calculator.GetCandleOpen(i),
+                         g_calculator.GetCandleHigh(i),
+                         g_calculator.GetCandleLow(i),
+                         g_calculator.GetCandleClose(i),
+                         BufferState[i],
+                         BufferGrade[i]);
+        }
 
       if(InpEnableAlerts && rates_total >= 2)
          CheckClosedBarAlert(time[rates_total - 2], (int)BufferState[rates_total - 2], (int)BufferGrade[rates_total - 2]);
@@ -626,6 +669,10 @@ int OnCalculate(const int rates_total,
       return (prev_calculated > 0) ? prev_calculated : 0;
      }
    g_data_synced = true;
+
+   bool use_ha_candles = (InpCandleSource == CANDLE_HEIKIN_ASHI);
+   if(use_ha_candles)
+      EnsureLTFHeikinAshi(rates_total, prev_calculated, open, high, low, close);
 
    datetime htf_time_current = iTime(_Symbol, g_calc_timeframe, 0);
    bool htf_updated = (htf_time_current != g_last_htf_time);
@@ -697,16 +744,21 @@ int OnCalculate(const int rates_total,
       if(InpEnableAlerts && g_htf_count >= 2)
          CheckClosedBarAlert(h_time[g_htf_count - 2], (int)h_res_state[g_htf_count - 2], (int)h_res_grade[g_htf_count - 2]);
 
-      // TWO-POINTER CHRONOLOGICAL SWEEP (Colors LTF Candles by HTF VSA Regime)
+      // TWO-POINTER CHRONOLOGICAL SWEEP (Colors LTF Standard or HA Candles by HTF VSA Regime)
       int htf_ptr = 0;
       datetime oldest_htf = h_time[0];
 
       for(int i = 0; i < rates_total; i++)
         {
+         double c_o = use_ha_candles ? g_ltf_ha_open[i]  : open[i];
+         double c_h = use_ha_candles ? g_ltf_ha_high[i]  : high[i];
+         double c_l = use_ha_candles ? g_ltf_ha_low[i]   : low[i];
+         double c_c = use_ha_candles ? g_ltf_ha_close[i] : close[i];
+
          datetime t = time[i];
          if(t < oldest_htf)
            {
-            AssignCandleBar(i, open[i], high[i], low[i], close[i], EMPTY_VALUE, 0.0);
+            AssignCandleBar(i, c_o, c_h, c_l, c_c, EMPTY_VALUE, 0.0);
             BufferState[i]  = EMPTY_VALUE;
             BufferGrade[i]  = EMPTY_VALUE;
             BufferVolume[i] = EMPTY_VALUE;
@@ -721,7 +773,7 @@ int OnCalculate(const int rates_total,
          double st = h_res_state[htf_ptr];
          double gr = h_res_grade[htf_ptr];
 
-         AssignCandleBar(i, open[i], high[i], low[i], close[i], st, gr);
+         AssignCandleBar(i, c_o, c_h, c_l, c_c, st, gr);
          BufferState[i]  = st;
          BufferGrade[i]  = gr;
          BufferVolume[i] = h_res_vol[htf_ptr];
@@ -775,7 +827,12 @@ int OnCalculate(const int rates_total,
 
    for(int i = start; i < rates_total; i++)
      {
-      AssignCandleBar(i, open[i], high[i], low[i], close[i], s_val, g_val);
+      double c_o = use_ha_candles ? g_ltf_ha_open[i]  : open[i];
+      double c_h = use_ha_candles ? g_ltf_ha_high[i]  : high[i];
+      double c_l = use_ha_candles ? g_ltf_ha_low[i]   : low[i];
+      double c_c = use_ha_candles ? g_ltf_ha_close[i] : close[i];
+
+      AssignCandleBar(i, c_o, c_h, c_l, c_c, s_val, g_val);
       BufferState[i]  = s_val;
       BufferGrade[i]  = g_val;
       BufferVolume[i] = v_val;
