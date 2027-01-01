@@ -26,8 +26,8 @@ A technique (smoothing, z-scoring, Chan O(1), MTF) never decides the group. It i
 | --- | --- | --- | --- |
 | `01` | `01_Trend` | Direction, state and strength of trend | 2 |
 | `02` | `02_Momentum` | Speed and magnitude of price change | 1 |
-| `03` | `03_Volatility` | Dispersion, envelopes, volatility regime | 10 |
-| `04` | `04_Volume` | Participation: volume, flow, value-weighted price | 0 |
+| `03` | `03_Volatility` | Dispersion, envelopes, volatility regime | 11 |
+| `04` | `04_Volume` | Participation: volume, flow, value-weighted price | 3 |
 | `05` | `05_Statistics` | Relationships: coefficients, slopes, distributions | 7 |
 | `06` | `06_Levels` | Reference prices and zones | 2 |
 | `07` | `07_Panels` | Display of several measurements together | 6 |
