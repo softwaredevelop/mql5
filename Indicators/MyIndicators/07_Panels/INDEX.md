@@ -17,15 +17,16 @@ Two display forms share the group:
 
 ## Membership criteria
 
-- Product is a panel, table, matrix or widget rendered as chart objects.
+- Product is a tabulated panel, table, matrix or compact widget rendered as chart objects.
 - Underlying values are, or could be, produced by indicators already classified in `01`–`06`, `10`.
-- The indicator is a consumer of measurements, not the owner of an algorithm.
+- The indicator is a **consumer** of measurements, not the owner of an algorithm.
 
 ## Not in this group
 
 - A single-series oscillator with colour zones → its subject group (`01`–`06`)
-- A level or zone overlay → `06_Levels`
+- A level, zone or session-structure overlay → `06_Levels`
 - A value series that merely happens to be drawn in a subwindow → its subject group
+- Anything that *computes* the values it shows while also drawing them as lines or zones → its subject group
 - Tooling without a market measurement (symbol switching, test harness) → `09_Utilities`
 
 ## Members
@@ -47,13 +48,13 @@ Subfolders appear at **≥4 members with a common subject** (rule D3).
 | --- | --- |
 | `Factor_Panels` | `Beta_Alpha_Dashboard_Pro`, `Beta_Alpha_Widget_Pro`, `FX_Beta_Alpha_Dashboard_Pro`, `FX_Beta_Alpha_Widget_Pro` |
 | `Correlation_Panels` | `Correlation_Dashboard_Pro`, `Correlation_Widget_Pro`, planned `Correlation_Matrix_Pro` |
-| `Market_Panels` | `Market_Inspector_Pro`, `Session_Analysis_Pro`, `Session_Analysis_Single_Pro` |
+| `Market_Panels` | `Market_Inspector_Pro` |
 | `Score_Panels` | Composite `_Score` / `Ensemble_*` aggregate displays (`VScore_Dashboard_Pro`, `VScore_Dual_Widget_Pro`, `RVScore_Widget_Pro`, `Ensemble_Dashboards_Suite_Pro` in `Quant\`) |
 
 ## Boundary notes
 
 - Every panel here is a **consumer** of a `05` member. Keep the algorithm in `05`, the display in `07` — do not duplicate the rolling engine inside the panel.
-- `Session_Analysis_*` aggregates session behaviour into a panel → `07` is the primary home. If it is later reduced to per-session level or statistic series, it moves to `06` or `05`.
+- **`Session_Analysis_Pro` and `Session_Analysis_Single_Pro` do not belong here.** Despite the aggregate-sounding name, they draw session boxes, mean lines, regression trendlines and VWAP curves — measurements rendered as geometry, not tabulated values. They are `06_Levels\Session_Levels`. The earlier listing of them under `Market_Panels` was a name-based guess and has been removed.
 - The `_Score` families are composite measurements first and displays second; triage per product. Only their aggregate panels belong here.
 - `Market_Inspector_Pro` lands here as a market panel; it would move to `09` only if reduced to a pure "what is on this chart" listing.
 
